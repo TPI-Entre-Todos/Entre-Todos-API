@@ -12,6 +12,9 @@ public class UsuarioDto
     public string? AvatarUrl { get; set; }
     public DateTime FechaRegistro { get; set; }
 
+    // "Activo", "Suspendido" o "Eliminado".
+    public string Estado { get; set; } = nameof(EstadoUsuario.Activo);
+
     public static UsuarioDto Create(Usuario usuario)
     {
         var dto = new UsuarioDto();
@@ -21,6 +24,7 @@ public class UsuarioDto
         dto.Rol = usuario.Rol;
         dto.AvatarUrl = usuario.AvatarUrl;
         dto.FechaRegistro = usuario.FechaRegistro;
+        dto.Estado = usuario.Estado.ToString();
         return dto;
     }
 

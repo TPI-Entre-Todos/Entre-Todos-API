@@ -1,7 +1,9 @@
 using Amazon;
+using Amazon.CognitoIdentityProvider;
 using Amazon.S3;
 using Application.Interfaces;
 using Application.Services;
+using Domain.Enums;
 using Domain.Interfaces;
 using Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -65,6 +67,12 @@ builder.Services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(
     RegionEndpoint.GetBySystemName(builder.Configuration["S3:Region"] ?? "us-east-1")));
 builder.Services.AddScoped<IFileStorageService, S3FileStorageService>();
 
+// Mismas credenciales que S3 (cadena por defecto del SDK). Se usa para suspender, reactivar y
+// eliminar cuentas desde la API; validar tokens no lo necesita.
+builder.Services.AddSingleton<IAmazonCognitoIdentityProvider>(_ => new AmazonCognitoIdentityProviderClient(
+    RegionEndpoint.GetBySystemName(builder.Configuration["Cognito:Region"] ?? "us-east-1")));
+builder.Services.AddScoped<IIdentityProviderService, CognitoIdentityProviderService>();
+
 
 
 // journal mode
@@ -116,6 +124,9 @@ var cognitoClientId = builder.Configuration["Cognito:ClientId"]
     ?? throw new InvalidOperationException("Cognito:ClientId no está configurado.");
 
 var cognitoAuthority = $"https://cognito-idp.{cognitoRegion}.amazonaws.com/{cognitoUserPoolId}";
+
+// Clave de HttpContext.Items con la que OnTokenValidated le pasa a OnChallenge el motivo del rechazo.
+const string MotivoCuentaNoActiva = "MotivoCuentaNoActiva";
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
@@ -173,6 +184,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             var usuarioService = context.HttpContext.RequestServices.GetRequiredService<IUsuarioService>();
             var usuario = usuarioService.GetOrCreateFromToken(principal);
 
+            // Cognito ya no deja iniciar sesión a una cuenta suspendida o eliminada, pero un id token
+            // emitido antes sigue siendo válido hasta que vence (la firma se valida sin consultar a
+            // Cognito). Este chequeo corta el acceso en el momento. Como el CognitoSub se conserva,
+            // la cuenta se encuentra por sub y no se le da de alta una nueva.
+            if (usuario.Estado != nameof(EstadoUsuario.Activo))
+            {
+                context.HttpContext.Items[MotivoCuentaNoActiva] = usuario.Estado == nameof(EstadoUsuario.Suspendido)
+                    ? "Tu cuenta está suspendida. Contactá a un administrador."
+                    : "Esta cuenta fue eliminada.";
+                context.Fail("La cuenta no está activa.");
+                return Task.CompletedTask;
+            }
+
             var identity = (ClaimsIdentity)principal.Identity!;
 
             // Los controllers resuelven el usuario con int.Parse(NameIdentifier) porque antes
@@ -185,6 +209,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
             identity.AddClaim(new Claim(ClaimTypes.Role, usuario.Rol.ToString()));
 
             return Task.CompletedTask;
+        },
+
+        // El 401 por defecto no trae cuerpo. Para una cuenta suspendida o eliminada se devuelve
+        // el motivo, así el front puede mostrarlo antes de cerrar la sesión. El resto de los
+        // fallos (token vencido, firma inválida) sigue con la respuesta estándar, sin detalles.
+        OnChallenge = async context =>
+        {
+            if (context.HttpContext.Items[MotivoCuentaNoActiva] is not string motivo)
+                return;
+
+            context.HandleResponse();
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.ContentType = "application/problem+json";
+            await context.Response.WriteAsJsonAsync(new Microsoft.AspNetCore.Mvc.ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = motivo,
+                Instance = context.Request.Path
+            });
         }
     };
 });

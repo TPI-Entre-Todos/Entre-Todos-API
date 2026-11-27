@@ -17,15 +17,18 @@ namespace Application.Services
         private readonly IUsuarioRepository _usuarioRepository;
         private readonly IParticipanteViajeRepository _participanteViajeRepository;
         private readonly IFileStorageService _fileStorageService;
+        private readonly IIdentityProviderService _identityProvider;
 
         public UsuarioService(
             IUsuarioRepository usuarioRepository,
             IParticipanteViajeRepository participanteViajeRepository,
-            IFileStorageService fileStorageService)
+            IFileStorageService fileStorageService,
+            IIdentityProviderService identityProvider)
         {
             _usuarioRepository = usuarioRepository;
             _participanteViajeRepository = participanteViajeRepository;
             _fileStorageService = fileStorageService;
+            _identityProvider = identityProvider;
         }
 
         public List<UsuarioDto> GetAll()
@@ -85,6 +88,13 @@ namespace Application.Services
             if (existing.Rol == rol)
                 throw new BadRequestException($"El usuario ya tiene asignado el rol {rol}.");
 
+            if (existing.Estado == EstadoUsuario.Eliminado)
+                throw new BadRequestException("No se puede cambiar el rol de una cuenta eliminada.");
+
+            // Quitarle el rol al último Admin dejaría el sistema sin nadie que lo administre.
+            if (existing.Rol == Rol.Admin)
+                ValidarNoEsUltimoAdmin(existing);
+
             // TODO (fase 2): si en algún momento la autorización pasa a apoyarse en los grupos
             // de Cognito, acá habría que replicar el cambio con AdminAddUserToGroup /
             // AdminRemoveUserFromGroup. Hoy el rol es exclusivamente nuestro, así que no aplica.
@@ -92,34 +102,171 @@ namespace Application.Services
             return UsuarioDto.Create(_usuarioRepository.Update(existing));
         }
 
+        // ─── Suspender, reactivar y eliminar ──────────────────────────────────────
+        //
+        // En los tres casos Cognito se toca primero y la base después: si Cognito falla no
+        // cambia nada; si falla la base, se reintenta y Cognito responde como si ya estuviera
+        // hecho (sus operaciones son idempotentes).
+
         /// <summary>
-        /// Un usuario sólo puede eliminarse a sí mismo, salvo que sea Admin.
+        /// Suspende una cuenta (sólo Admin, lo controla el controller). No exige saldo cero:
+        /// es una medida reversible y las deudas siguen visibles y se pueden saldar con pagos.
         /// </summary>
-        public void Delete(int id, int usuarioAutenticadoId, bool esAdmin)
+        public async Task<UsuarioDto> SuspenderAsync(int id, int usuarioAutenticadoId, CancellationToken cancellationToken = default)
+        {
+            var usuario = ObtenerUsuario(id);
+
+            if (id == usuarioAutenticadoId)
+                throw new BadRequestException("No podés suspender tu propia cuenta.");
+
+            if (usuario.Estado == EstadoUsuario.Suspendido)
+                throw new BadRequestException("La cuenta ya está suspendida.");
+
+            if (usuario.Estado == EstadoUsuario.Eliminado)
+                throw new BadRequestException("No se puede suspender una cuenta eliminada.");
+
+            ValidarNoEsUnicoOrganizador(usuario);
+            ValidarNoEsUltimoAdmin(usuario);
+
+            if (!string.IsNullOrEmpty(usuario.CognitoSub))
+                await _identityProvider.DeshabilitarAsync(usuario.CognitoSub, cancellationToken);
+
+            usuario.Estado = EstadoUsuario.Suspendido;
+            return UsuarioDto.Create(_usuarioRepository.Update(usuario));
+        }
+
+        /// <summary>Reactiva una cuenta suspendida (sólo Admin). Las eliminadas no vuelven.</summary>
+        public async Task<UsuarioDto> ReactivarAsync(int id, CancellationToken cancellationToken = default)
+        {
+            var usuario = ObtenerUsuario(id);
+
+            if (usuario.Estado == EstadoUsuario.Eliminado)
+                throw new BadRequestException("Una cuenta eliminada no se puede reactivar.");
+
+            if (usuario.Estado != EstadoUsuario.Suspendido)
+                throw new BadRequestException("La cuenta no está suspendida.");
+
+            if (!string.IsNullOrEmpty(usuario.CognitoSub))
+                await _identityProvider.HabilitarAsync(usuario.CognitoSub, cancellationToken);
+
+            usuario.Estado = EstadoUsuario.Activo;
+            return UsuarioDto.Create(_usuarioRepository.Update(usuario));
+        }
+
+        /// <summary>
+        /// Elimina una cuenta: la puede eliminar su dueño o un Admin, y no se puede deshacer.
+        /// El registro no se borra, porque de él cuelgan los participantes, gastos y pagos de
+        /// los viajes: se conserva el nombre para el historial, se borran el email y el avatar,
+        /// y se elimina la cuenta de Cognito. Quien vuelva a registrarse con ese email arranca
+        /// con una cuenta nueva.
+        /// </summary>
+        public async Task EliminarAsync(int id, int usuarioAutenticadoId, bool esAdmin, CancellationToken cancellationToken = default)
+        {
+            if (!esAdmin && id != usuarioAutenticadoId)
+                throw new Domain.Exceptions.UnauthorizedAccessException("Sólo podés eliminar tu propia cuenta.");
+
+            var usuario = ObtenerUsuario(id);
+
+            if (usuario.Estado == EstadoUsuario.Eliminado)
+                throw new BadRequestException("La cuenta ya fue eliminada.");
+
+            // A diferencia de suspender, acá sí se exige saldo cero: la cuenta no vuelve, así que
+            // una deuda pendiente quedaría sin saldar para siempre.
+            ValidarSinSaldosPendientes(usuario);
+            ValidarNoEsUnicoOrganizador(usuario);
+            ValidarNoEsUltimoAdmin(usuario);
+
+            if (!string.IsNullOrEmpty(usuario.CognitoSub))
+                await _identityProvider.EliminarAsync(usuario.CognitoSub, cancellationToken);
+
+            var avatarAnterior = usuario.AvatarUrl;
+
+            // El CognitoSub se conserva a propósito: mientras su token no venza, es lo que permite
+            // reconocerlo y rechazarlo en vez de darle de alta una cuenta nueva.
+            usuario.Email = null;
+            usuario.AvatarUrl = null;
+            usuario.Estado = EstadoUsuario.Eliminado;
+            _usuarioRepository.Update(usuario);
+
+            if (!string.IsNullOrWhiteSpace(avatarAnterior))
+            {
+                try
+                {
+                    await _fileStorageService.EliminarAsync(avatarAnterior, ContenedorAvatares, CancellationToken.None);
+                }
+                catch
+                {
+                    // Un borrado fallido sólo deja la foto huérfana en el bucket: la cuenta ya no la referencia.
+                }
+            }
+        }
+
+        private Usuario ObtenerUsuario(int id)
         {
             if (id <= 0)
                 throw new BadRequestException("Id de usuario inválido.");
 
-            if (!esAdmin && id != usuarioAutenticadoId)
-                throw new Domain.Exceptions.UnauthorizedAccessException("Sólo podés eliminar tu propia cuenta.");
+            return _usuarioRepository.GetById(id)
+                ?? throw new NotFoundException("Usuario no encontrado.");
+        }
 
-            var usuario = _usuarioRepository.GetById(id);
-            if (usuario == null)
-                throw new NotFoundException("Usuario no encontrado.");
+        // Los viajes finalizados no cuentan: para finalizar un viaje ya se exige saldo cero, y
+        // no necesitan organizador porque no admiten cambios.
+        private List<ParticipanteViaje> ParticipacionesEnViajesActivos(int usuarioId)
+        {
+            return _participanteViajeRepository.GetByUsuarioId(usuarioId)
+                .Where(p => p.Viaje != null && p.Viaje.Estado != "Finalizado")
+                .ToList();
+        }
 
-            // Borrar el usuario arrastra sus ParticipanteViaje por cascada, salteando la
-            // validación de saldos de EliminarParticipante. Peor: gastos y pagos apuntan al
-            // participante con FK Restrict, así que la cascada fallaría con un error de base
-            // en vez de un mensaje entendible. Como todo el historial financiero cuelga de
-            // ParticipanteViaje, exigir que no participe en ningún viaje es la única condición
-            // que garantiza un borrado limpio.
-            var participaciones = _participanteViajeRepository.GetByUsuarioId(id);
-            if (participaciones.Count > 0)
+        private void ValidarSinSaldosPendientes(Usuario usuario)
+        {
+            // Misma tolerancia de centavos que al finalizar un viaje.
+            var conSaldo = ParticipacionesEnViajesActivos(usuario.Id)
+                .Where(p => Math.Abs(p.SaldoTotal) >= 0.01m)
+                .ToList();
+
+            if (conSaldo.Count > 0)
                 throw new BadRequestException(
-                    $"No se puede eliminar el usuario: participa en {participaciones.Count} viaje(s). " +
-                    "Primero hay que darlo de baja de cada viaje, lo que a su vez exige que no tenga saldos pendientes.");
+                    $"No se puede eliminar la cuenta: tiene saldos pendientes en {NombresDeViajes(conSaldo)}. " +
+                    "Primero hay que saldarlos.");
+        }
 
-            _usuarioRepository.Delete(id);
+        // Un viaje activo siempre necesita al menos un organizador que pueda entrar a gestionarlo.
+        private void ValidarNoEsUnicoOrganizador(Usuario usuario)
+        {
+            var unicoOrganizadorEn = ParticipacionesEnViajesActivos(usuario.Id)
+                .Where(p => p.EsOrganizador)
+                .Where(p => !_participanteViajeRepository.GetByViajeId(p.ViajeId).Any(otro =>
+                    otro.Id != p.Id
+                    && otro.EsOrganizador
+                    && otro.Usuario?.Estado == EstadoUsuario.Activo))
+                .ToList();
+
+            if (unicoOrganizadorEn.Count > 0)
+                throw new BadRequestException(
+                    $"Es el único organizador de {NombresDeViajes(unicoOrganizadorEn)}. " +
+                    "Primero hay que nombrar a otro organizador en ese viaje.");
+        }
+
+        private void ValidarNoEsUltimoAdmin(Usuario usuario)
+        {
+            if (usuario.Rol != Rol.Admin)
+                return;
+
+            var hayOtroAdmin = _usuarioRepository.GetAll().Any(u =>
+                u.Id != usuario.Id
+                && u.Rol == Rol.Admin
+                && u.Estado == EstadoUsuario.Activo);
+
+            if (!hayOtroAdmin)
+                throw new BadRequestException(
+                    "Es el último administrador activo. Primero hay que darle el rol de Admin a otra cuenta.");
+        }
+
+        private static string NombresDeViajes(List<ParticipanteViaje> participaciones)
+        {
+            return string.Join(", ", participaciones.Select(p => $"\"{p.Viaje?.Nombre}\""));
         }
 
         public async Task<UsuarioDto> ActualizarAvatarAsync(

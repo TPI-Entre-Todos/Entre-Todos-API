@@ -98,6 +98,10 @@ namespace Application.Services
             if (usuarioInvitado != null && _participanteRepository.GetByIds(usuarioInvitado.Id, viaje.Id) != null)
                 throw new BadRequestException("Ese usuario ya es parte del viaje.");
 
+            // Las cuentas eliminadas no aparecen acá porque su email queda en null.
+            if (usuarioInvitado != null && usuarioInvitado.Estado == Domain.Enums.EstadoUsuario.Suspendido)
+                throw new BadRequestException("Esa cuenta está suspendida: no se la puede invitar.");
+
             // ¿Ya tiene una invitación vigente?
             var yaInvitado = _invitacionRepository.GetAll().Any(i =>
                 i.ViajeId == viaje.Id

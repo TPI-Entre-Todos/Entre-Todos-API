@@ -9,10 +9,18 @@ namespace Domain.Entities
         public int Id { get; set; }
         public string Nombre { get; set; }
 
-        public string Email { get; set; }
+        // Null en las cuentas eliminadas: así quien vuelva a registrarse con ese email arranca
+        // con una cuenta nueva en vez de quedar vinculado a la vieja.
+        public string? Email { get; set; }
 
-        /// <summary>Identificador estable del usuario en Cognito (claim "sub"). Único.</summary>
+        /// <summary>
+        /// Identificador estable del usuario en Cognito (claim "sub"). Único.
+        /// Se conserva aun en cuentas eliminadas: es lo que permite reconocer y rechazar un token
+        /// que todavía no venció, en vez de darle de alta una cuenta nueva.
+        /// </summary>
         public string? CognitoSub { get; set; }
+
+        public EstadoUsuario Estado { get; set; } = EstadoUsuario.Activo;
 
         /// <summary>Preparado para foto de perfil, fase 2.</summary>
         public string? AvatarUrl { get; set; }
@@ -28,6 +36,7 @@ namespace Domain.Entities
             CognitoSub = cognitoSub;
             FechaRegistro = DateTime.Now;
             Rol = Rol.User;
+            Estado = EstadoUsuario.Activo;
         }
 
         public Usuario()

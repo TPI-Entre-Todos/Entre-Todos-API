@@ -13,7 +13,9 @@ namespace Application.Interfaces
         UsuarioDto GetById(int id);
         UsuarioDto Update(int id, UsuarioRequest request, int usuarioAutenticadoId, bool esAdmin);
         UsuarioDto CambiarRol(int id, Rol rol);
-        void Delete(int id, int usuarioAutenticadoId, bool esAdmin);
+        Task<UsuarioDto> SuspenderAsync(int id, int usuarioAutenticadoId, CancellationToken cancellationToken = default);
+        Task<UsuarioDto> ReactivarAsync(int id, CancellationToken cancellationToken = default);
+        Task EliminarAsync(int id, int usuarioAutenticadoId, bool esAdmin, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Resuelve el usuario local a partir de un id token de Cognito ya validado.

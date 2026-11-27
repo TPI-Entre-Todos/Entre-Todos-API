@@ -29,6 +29,7 @@ namespace Infrastructure.Data
         {
             return _context.ParticipantesViaje
                 .Include(pv => pv.Usuario)
+                .Include(pv => pv.Viaje)
                 .Where(pv => pv.UsuarioId == usuarioId)
                 .ToList();
         }

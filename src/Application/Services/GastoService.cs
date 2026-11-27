@@ -45,6 +45,8 @@ namespace Application.Services
             var participantesViaje = ObtenerParticipantesViaje(viajeId);
             ValidarParticipantesPerteneceViaje(dto.ParticipantesIds, participantesViaje);
 
+            ValidarCuentasActivas(dto.ParticipantesIds, dto.ParticipanteId, participantesViaje, null);
+
             var montosCalculados = CalcularIgualitario(dto.Monto, dto.ParticipantesIds);
             return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Igualitario, montosCalculados);
@@ -65,6 +67,8 @@ namespace Application.Services
             ValidarParticipantesPerteneceViaje(participanteIds, participantesViaje);
             ValidarSinDuplicados(participanteIds);
 
+            ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, null);
+
             var montosCalculados = CalcularPorPorcentaje(dto.Monto, dto.Participantes);
             return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.PorPorcentaje, montosCalculados);
@@ -84,6 +88,8 @@ namespace Application.Services
             var participanteIds = dto.Participantes.Select(p => p.ParticipanteId).ToList();
             ValidarParticipantesPerteneceViaje(participanteIds, participantesViaje);
             ValidarSinDuplicados(participanteIds);
+
+            ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, null);
 
             var montosCalculados = dto.Participantes.ToDictionary(p => p.ParticipanteId, p => p.Monto);
             return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
@@ -184,6 +190,8 @@ namespace Application.Services
             var participantesViaje = ObtenerParticipantesViaje(viajeId);
             ValidarParticipantesPerteneceViaje(dto.ParticipantesIds, participantesViaje);
 
+            ValidarCuentasActivas(dto.ParticipantesIds, dto.ParticipanteId, participantesViaje, gastoExistente);
+
             var montosCalculados = CalcularIgualitario(dto.Monto, dto.ParticipantesIds);
             return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Igualitario, montosCalculados);
@@ -207,6 +215,8 @@ namespace Application.Services
             ValidarParticipantesPerteneceViaje(participanteIds, participantesViaje);
             ValidarSinDuplicados(participanteIds);
 
+            ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, gastoExistente);
+
             var montosCalculados = CalcularPorPorcentaje(dto.Monto, dto.Participantes);
             return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.PorPorcentaje, montosCalculados);
@@ -229,6 +239,8 @@ namespace Application.Services
             var participanteIds = dto.Participantes.Select(p => p.ParticipanteId).ToList();
             ValidarParticipantesPerteneceViaje(participanteIds, participantesViaje);
             ValidarSinDuplicados(participanteIds);
+
+            ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, gastoExistente);
 
             var montosCalculados = dto.Participantes.ToDictionary(p => p.ParticipanteId, p => p.Monto);
             return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
@@ -555,6 +567,35 @@ namespace Application.Services
             {
                 if (!participantesViaje.ContainsKey(id))
                     throw new BadRequestException($"El participante {id} no pertenece al viaje.");
+            }
+        }
+
+        // Una cuenta suspendida o eliminada no puede sumarse a gastos: le quedaría una deuda que
+        // no puede saldar. Al editar se admite a quienes ya estaban en el gasto, así se le puede
+        // seguir corrigiendo la descripción, la categoría o la fecha.
+        private static void ValidarCuentasActivas(
+            List<int> participanteIds, int pagadorId,
+            Dictionary<int, ParticipanteViaje> participantesViaje, Gasto? gastoExistente)
+        {
+            var yaIncluidos = gastoExistente == null
+                ? new HashSet<int>()
+                : gastoExistente.DetallesGasto.Select(d => d.ParticipanteId)
+                    .Append(gastoExistente.ParticipanteId)
+                    .ToHashSet();
+
+            foreach (var id in participanteIds.Append(pagadorId).Distinct())
+            {
+                if (yaIncluidos.Contains(id))
+                    continue;
+
+                if (participantesViaje.TryGetValue(id, out var participante)
+                    && participante.Usuario != null
+                    && participante.Usuario.Estado != EstadoUsuario.Activo)
+                {
+                    var estado = participante.Usuario.Estado == EstadoUsuario.Suspendido ? "suspendida" : "eliminada";
+                    throw new BadRequestException(
+                        $"{participante.Usuario.Nombre} tiene la cuenta {estado}: no se lo puede incluir en gastos nuevos.");
+                }
             }
         }
 

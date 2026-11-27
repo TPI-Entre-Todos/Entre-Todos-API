@@ -78,11 +78,31 @@ namespace Web.Controllers
             return Ok(updated);
         }
 
+        // Suspende la cuenta: no puede iniciar sesión hasta que un Admin la reactive.
+        [HttpPatch("{id:int}/suspender")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Suspender(int id, CancellationToken cancellationToken)
+        {
+            var (usuarioId, _) = ObtenerIdentidad();
+            var actualizado = await _usuarioService.SuspenderAsync(id, usuarioId, cancellationToken);
+            return Ok(actualizado);
+        }
+
+        [HttpPatch("{id:int}/reactivar")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Reactivar(int id, CancellationToken cancellationToken)
+        {
+            var actualizado = await _usuarioService.ReactivarAsync(id, cancellationToken);
+            return Ok(actualizado);
+        }
+
+        // Elimina la cuenta (el propio usuario o un Admin). No se puede deshacer: se borra de
+        // Cognito y se conserva sólo el nombre para el historial de los viajes.
         [HttpDelete("{id:int}")]
-        public IActionResult Delete(int id)
+        public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
         {
             var (usuarioId, esAdmin) = ObtenerIdentidad();
-            _usuarioService.Delete(id, usuarioId, esAdmin);
+            await _usuarioService.EliminarAsync(id, usuarioId, esAdmin, cancellationToken);
             return NoContent();
         }
 

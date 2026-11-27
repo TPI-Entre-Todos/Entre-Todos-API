@@ -160,7 +160,23 @@ Todos los endpoints requieren un `id_token` válido. Los marcados como *(Admin)*
 - `GET /api/usuario/{id}` *(Admin)*
 - `PUT /api/usuario/{id}` — sólo el nombre; Admin, o el propio usuario
 - `PATCH /api/usuario/{id}/rol` *(Admin)*
+- `PATCH /api/usuario/{id}/suspender` *(Admin)*
+- `PATCH /api/usuario/{id}/reactivar` *(Admin)*
 - `DELETE /api/usuario/{id}` — Admin, o el propio usuario
+
+#### Estados de la cuenta
+
+| Estado | Quién lo aplica | En Cognito | Reversible |
+|---|---|---|---|
+| `Activo` | — | Habilitado | — |
+| `Suspendido` | Admin | Deshabilitado (`AdminDisableUser`) | Sí, sólo un Admin |
+| `Eliminado` | Admin o el propio usuario | Borrado (`AdminDeleteUser`) | No |
+
+- Una cuenta suspendida o eliminada recibe `401` en cualquier request, aunque su token todavía no haya vencido.
+- Al eliminar, el registro se conserva para no romper el historial de los viajes: queda el nombre y se borran el email y el avatar. Quien vuelva a registrarse con ese email arranca con una cuenta nueva.
+- Reglas: no se puede suspender ni eliminar al único organizador de un viaje activo ni al último Admin activo. Para eliminar, además, el saldo tiene que estar en cero en los viajes activos.
+- Las cuentas suspendidas o eliminadas no se pueden sumar a gastos nuevos ni ser invitadas; los pagos para saldar deudas pendientes sí se permiten.
+- El usuario IAM de la API necesita la política `EntreTodosCognitoGestionUsuarios` (`cognito-idp:ListUsers`, `AdminDisableUser`, `AdminEnableUser` y `AdminDeleteUser` sobre el User Pool).
 
 ### Viajes
 

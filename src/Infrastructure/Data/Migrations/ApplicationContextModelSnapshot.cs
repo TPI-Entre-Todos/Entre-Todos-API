@@ -289,8 +289,10 @@ namespace Infrastructure.Data.Migrations
                         .HasColumnType("varchar(64)");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasColumnType("longtext");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("FechaRegistro")
                         .HasColumnType("datetime(6)");

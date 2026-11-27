@@ -16,6 +16,10 @@ namespace Application.Models
         public DateTime FechaIngreso { get; set; }
         public string Estado { get; set; } = string.Empty;
 
+        // Estado de la cuenta del usuario: "Activo", "Suspendido" o "Eliminado". El front arma
+        // con esto el texto que ven los demás ("cuenta suspendida", "usuario eliminado").
+        public string EstadoUsuario { get; set; } = nameof(Domain.Enums.EstadoUsuario.Activo);
+
         public static ParticipanteViajeDto Create(ParticipanteViaje entity)
         {
             return new ParticipanteViajeDto
@@ -29,6 +33,7 @@ namespace Application.Models
                 SaldoTotal = entity.SaldoTotal,
                 FechaIngreso = entity.FechaIngreso,
                 Estado = entity.Estado,
+                EstadoUsuario = (entity.Usuario?.Estado ?? Domain.Enums.EstadoUsuario.Activo).ToString(),
             };
         }
 
