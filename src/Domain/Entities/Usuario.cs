@@ -34,7 +34,7 @@ namespace Domain.Entities
             Nombre = nombre;
             Email = email;
             CognitoSub = cognitoSub;
-            FechaRegistro = DateTime.Now;
+            FechaRegistro = DateTime.UtcNow;
             Rol = Rol.User;
             Estado = EstadoUsuario.Activo;
         }

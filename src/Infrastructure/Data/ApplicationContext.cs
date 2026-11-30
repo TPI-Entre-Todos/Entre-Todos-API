@@ -109,6 +109,46 @@ namespace Infrastructure.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            // Si se borra el viaje o la cuenta del Admin, la notificación queda (sin el enlace).
+            modelBuilder.Entity<Notificacion>(notificacion =>
+            {
+                notificacion.HasOne(n => n.Viaje)
+                    .WithMany()
+                    .HasForeignKey(n => n.ViajeId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                notificacion.HasOne(n => n.EnviadaPor)
+                    .WithMany()
+                    .HasForeignKey(n => n.EnviadaPorId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                notificacion.HasIndex(n => new { n.UsuarioId, n.Fecha });
+            });
+
+            ConfigurarFechasUtc(modelBuilder);
+        }
+
+        // MySQL guarda DATETIME sin zona, así que al leer EF devuelve Kind=Unspecified y el JSON
+        // sale sin "Z": el front lo toma como hora local y en producción (servidor en UTC) se ve
+        // 3 horas corrido. Estas columnas son momentos exactos que la API genera con UtcNow; al
+        // leerlas se marcan como UTC para que salgan como "2026-11-30T18:20:00Z".
+        // FechaInicio/FechaFin del viaje, la fecha del gasto y el vencimiento de la invitación
+        // quedan afuera a propósito: son días que elige el usuario, no momentos.
+        private static void ConfigurarFechasUtc(ModelBuilder modelBuilder)
+        {
+            var aUtc = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
+                v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v,
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+            var aUtcNullable = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>(
+                v => v.HasValue && v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+            modelBuilder.Entity<Notificacion>().Property(n => n.Fecha).HasConversion(aUtc);
+            modelBuilder.Entity<Pago>().Property(p => p.Fecha).HasConversion(aUtc);
+            modelBuilder.Entity<ParticipanteViaje>().Property(p => p.FechaIngreso).HasConversion(aUtc);
+            modelBuilder.Entity<Usuario>().Property(u => u.FechaRegistro).HasConversion(aUtc);
+            modelBuilder.Entity<Viaje>().Property(v => v.FechaCreacion).HasConversion(aUtc);
+            modelBuilder.Entity<Invitacion>().Property(i => i.FechaCreacion).HasConversion(aUtc);
+            modelBuilder.Entity<Invitacion>().Property(i => i.FechaRespuesta).HasConversion(aUtcNullable);
         }
     }
 

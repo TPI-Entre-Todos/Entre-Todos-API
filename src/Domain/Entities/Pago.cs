@@ -33,7 +33,7 @@ namespace Domain.Entities
             DestinatarioId = destinatarioId;
             ViajeId = viajeId;
             Monto = monto;
-            Fecha = DateTime.Now;
+            Fecha = DateTime.UtcNow;
             Metodo = metodo;
         }
 
