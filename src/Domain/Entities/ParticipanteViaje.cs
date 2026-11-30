@@ -31,7 +31,7 @@ namespace Domain.Entities
             ViajeId = viajeId;
             EsOrganizador = esOrganizador;
             SaldoTotal = 0;
-            FechaIngreso = DateTime.Now;
+            FechaIngreso = DateTime.UtcNow;
             Estado = "Activo";
         }
 

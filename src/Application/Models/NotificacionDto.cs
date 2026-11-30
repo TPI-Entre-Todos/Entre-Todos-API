@@ -6,8 +6,13 @@ namespace Application.Models
         public int Id { get; set; }
         public int UsuarioId { get; set; }
         public string Mensaje { get; set; }
-        public DateTime Fecha { get; set; }
+        public DateTime Fecha { get; set; } // UTC, sale con "Z"
         public bool Leida { get; set; }
+        public int? ViajeId { get; set; }
+
+        // true si la mandó un Admin a mano; false si la generó el sistema.
+        public bool EsDeAdmin { get; set; }
+
         public static NotificacionDto Create(Notificacion notificacion)
         {
             var dto = new NotificacionDto
@@ -16,7 +21,9 @@ namespace Application.Models
                 UsuarioId = notificacion.UsuarioId,
                 Mensaje = notificacion.Mensaje,
                 Fecha = notificacion.Fecha,
-                Leida = notificacion.Leida
+                Leida = notificacion.Leida,
+                ViajeId = notificacion.ViajeId,
+                EsDeAdmin = notificacion.EnviadaPorId.HasValue
             };
             return dto;
         }

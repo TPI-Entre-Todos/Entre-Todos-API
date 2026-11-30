@@ -6,8 +6,9 @@ namespace Application
 {
     public interface INotificacionService
     {
-        NotificacionDto CrearNotificacion(NotificacionCreateDto dto);
+        NotificacionDto CrearNotificacion(NotificacionCreateDto dto, int adminId);
         List<NotificacionDto> ObtenerPorUsuario(int usuarioId);
+        List<NotificacionEnviadaDto> ObtenerEnviadas(int? adminId);
         void MarcarComoLeida(int id, int usuarioId);
     }
 }
