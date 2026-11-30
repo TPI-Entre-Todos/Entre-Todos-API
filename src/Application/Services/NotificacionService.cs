@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Application.Models;
 using Domain.Entities;
+using Domain.Enums;
 using Domain.Exceptions;
 using Domain.Interfaces;
 
@@ -11,16 +12,40 @@ namespace Application
 {
     public class NotificacionService : INotificacionService
     {
-        private readonly INotificacionRepository _notificacionRepository;
+        private const int LargoMaximoMensaje = 500;
 
-        public NotificacionService(INotificacionRepository notificacionRepository)
+        private readonly INotificacionRepository _notificacionRepository;
+        private readonly IUsuarioRepository _usuarioRepository;
+
+        public NotificacionService(INotificacionRepository notificacionRepository, IUsuarioRepository usuarioRepository)
         {
             _notificacionRepository = notificacionRepository;
+            _usuarioRepository = usuarioRepository;
         }
 
+        // Envío manual desde el panel de Admin (el controller restringe el rol).
         public NotificacionDto CrearNotificacion(NotificacionCreateDto dto)
         {
-            var nueva = new Notificacion(dto.UsuarioId, dto.Mensaje);
+            if (dto == null)
+                throw new BadRequestException("Solicitud de notificación inválida.");
+
+            var mensaje = dto.Mensaje?.Trim();
+            if (string.IsNullOrEmpty(mensaje))
+                throw new BadRequestException("El mensaje es obligatorio.");
+
+            if (mensaje.Length > LargoMaximoMensaje)
+                throw new BadRequestException($"El mensaje no puede superar los {LargoMaximoMensaje} caracteres.");
+
+            // Sin este chequeo, un id inexistente llegaba a la base y la FK lo rechazaba con un 500.
+            var destinatario = _usuarioRepository.GetById(dto.UsuarioId)
+                ?? throw new NotFoundException("El usuario destinatario no existe.");
+
+            // Una cuenta eliminada no vuelve, así que nadie leería la notificación. A una suspendida
+            // sí se le puede escribir: la va a ver si un Admin la reactiva.
+            if (destinatario.Estado == EstadoUsuario.Eliminado)
+                throw new BadRequestException("No se pueden enviar notificaciones a una cuenta eliminada.");
+
+            var nueva = new Notificacion(destinatario.Id, mensaje);
 
             var creada = _notificacionRepository.Add(nueva);
 
