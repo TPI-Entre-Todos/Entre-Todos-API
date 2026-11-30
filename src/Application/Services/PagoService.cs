@@ -574,7 +574,7 @@ namespace Application.Services
             var viaje = _viajeRepository.GetById(pago.ViajeId)
                 ?? throw new NotFoundException("Viaje no encontrado al enviar notificación");
             var mensaje = $"Usuario {usuario.Nombre} cargó un pago de ${pago.Monto} en el viaje {viaje.Nombre}";
-            _notificacionRepository.Add(new Notificacion(destinatario.UsuarioId, mensaje));
+            _notificacionRepository.Add(new Notificacion(destinatario.UsuarioId, mensaje, viaje.Id));
         }
     }
 }

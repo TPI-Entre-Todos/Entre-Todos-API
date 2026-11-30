@@ -145,6 +145,9 @@ namespace Infrastructure.Data.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("EnviadaPorId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("Fecha")
                         .HasColumnType("datetime(6)");
 
@@ -158,9 +161,16 @@ namespace Infrastructure.Data.Migrations
                     b.Property<int>("UsuarioId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("ViajeId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("UsuarioId");
+                    b.HasIndex("EnviadaPorId");
+
+                    b.HasIndex("ViajeId");
+
+                    b.HasIndex("UsuarioId", "Fecha");
 
                     b.ToTable("Notificaciones");
                 });
@@ -414,13 +424,27 @@ namespace Infrastructure.Data.Migrations
 
             modelBuilder.Entity("Domain.Entities.Notificacion", b =>
                 {
+                    b.HasOne("Domain.Entities.Usuario", "EnviadaPor")
+                        .WithMany()
+                        .HasForeignKey("EnviadaPorId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Domain.Entities.Usuario", "Usuario")
                         .WithMany()
                         .HasForeignKey("UsuarioId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Domain.Entities.Viaje", "Viaje")
+                        .WithMany()
+                        .HasForeignKey("ViajeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("EnviadaPor");
+
                     b.Navigation("Usuario");
+
+                    b.Navigation("Viaje");
                 });
 
             modelBuilder.Entity("Domain.Entities.Pago", b =>

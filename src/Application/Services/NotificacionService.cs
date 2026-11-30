@@ -16,15 +16,23 @@ namespace Application
 
         private readonly INotificacionRepository _notificacionRepository;
         private readonly IUsuarioRepository _usuarioRepository;
+        private readonly IViajeRepository _viajeRepository;
+        private readonly IParticipanteViajeRepository _participanteViajeRepository;
 
-        public NotificacionService(INotificacionRepository notificacionRepository, IUsuarioRepository usuarioRepository)
+        public NotificacionService(
+            INotificacionRepository notificacionRepository,
+            IUsuarioRepository usuarioRepository,
+            IViajeRepository viajeRepository,
+            IParticipanteViajeRepository participanteViajeRepository)
         {
             _notificacionRepository = notificacionRepository;
             _usuarioRepository = usuarioRepository;
+            _viajeRepository = viajeRepository;
+            _participanteViajeRepository = participanteViajeRepository;
         }
 
         // Envío manual desde el panel de Admin (el controller restringe el rol).
-        public NotificacionDto CrearNotificacion(NotificacionCreateDto dto)
+        public NotificacionDto CrearNotificacion(NotificacionCreateDto dto, int adminId)
         {
             if (dto == null)
                 throw new BadRequestException("Solicitud de notificación inválida.");
@@ -45,7 +53,10 @@ namespace Application
             if (destinatario.Estado == EstadoUsuario.Eliminado)
                 throw new BadRequestException("No se pueden enviar notificaciones a una cuenta eliminada.");
 
-            var nueva = new Notificacion(destinatario.Id, mensaje);
+            if (dto.ViajeId.HasValue)
+                ValidarViajeDelDestinatario(dto.ViajeId.Value, destinatario.Id);
+
+            var nueva = new Notificacion(destinatario.Id, mensaje, dto.ViajeId, adminId);
 
             var creada = _notificacionRepository.Add(nueva);
 
@@ -58,6 +69,13 @@ namespace Application
             return NotificacionDto.CreateList(lista);
         }
 
+        // adminId null = las de todos los Admins.
+        public List<NotificacionEnviadaDto> ObtenerEnviadas(int? adminId)
+        {
+            var lista = _notificacionRepository.GetEnviadasPorAdmin(adminId);
+            return NotificacionEnviadaDto.CreateList(lista);
+        }
+
         public void MarcarComoLeida(int id, int usuarioId)
         {
             var notificacion = _notificacionRepository.GetById(id);
@@ -68,6 +86,20 @@ namespace Application
 
             notificacion.Leida = true;
             _notificacionRepository.Update(notificacion);
+        }
+
+        // Si la notificación apunta a un viaje, el destinatario tiene que estar en él: si no,
+        // el front lo mandaría a un viaje que no puede abrir.
+        private void ValidarViajeDelDestinatario(int viajeId, int usuarioId)
+        {
+            _ = _viajeRepository.GetById(viajeId)
+                ?? throw new NotFoundException("El viaje indicado no existe.");
+
+            var participa = _participanteViajeRepository.GetByViajeId(viajeId)
+                .Any(p => p.UsuarioId == usuarioId);
+
+            if (!participa)
+                throw new BadRequestException("El destinatario no participa del viaje indicado.");
         }
     }
 }

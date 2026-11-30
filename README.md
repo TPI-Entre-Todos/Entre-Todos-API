@@ -213,6 +213,20 @@ Todos los endpoints requieren un `id_token` válido. Los marcados como *(Admin)*
 - `GET /api/pago/{id}/comprobante` — URL firmada (15 minutos); cualquier participante del viaje o Admin
 - `DELETE /api/pago/{id}` — el remitente, un organizador del viaje o Admin
 
+### Notificaciones
+
+- `GET /api/notificacion` — las del usuario autenticado, de la más nueva a la más vieja
+- `PUT /api/notificacion/{id}/leer` — sólo el destinatario
+- `POST /api/notificacion` *(Admin)* — `{ usuarioId, mensaje, viajeId? }`; mensaje de hasta 500 caracteres, no a cuentas eliminadas, y si trae `viajeId` el destinatario tiene que participar del viaje
+- `GET /api/notificacion/enviadas` *(Admin)* — historial de las mandadas a mano; `?soloMias=true` para ver sólo las propias
+- `GET /api/notificacion/usuario/{usuarioId}` *(Admin)*
+
+Las notificaciones automáticas (gasto nuevo o editado, pago cargado) traen el `viajeId` del viaje al que se refieren.
+
+### Fechas
+
+Los momentos que genera la API (`fecha` de notificaciones y pagos, `fechaRegistro`, `fechaIngreso`, `fechaCreacion` del viaje y de la invitación, `fechaRespuesta`) se guardan en UTC y salen con `Z` (`2026-11-30T21:20:00Z`): el front los tiene que pasar a hora local. Los días que elige el usuario (inicio y fin del viaje, fecha del gasto, vencimiento de la invitación) no tienen zona.
+
 ### Comprobantes
 
 Los comprobantes de gastos y de pagos se guardan en buckets S3 privados y se validan por su contenido real: se aceptan JPEG, PNG, WebP y PDF de hasta 5 MB. La API nunca expone el bucket: devuelve URLs firmadas que vencen a los 15 minutos. Los buckets se configuran en `S3:Buckets` (`comprobantes` para gastos y `pagos` para pagos).

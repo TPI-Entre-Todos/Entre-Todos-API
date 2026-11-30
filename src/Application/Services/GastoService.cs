@@ -620,7 +620,7 @@ namespace Application.Services
             {
                 if (participante.UsuarioId != pagador.Id)
                 {
-                    var notificacion = new Notificacion(participante.UsuarioId, mensaje);
+                    var notificacion = new Notificacion(participante.UsuarioId, mensaje, viaje.Id);
                     _notificacionRepository.Add(notificacion);
                 }
             }
@@ -641,7 +641,7 @@ namespace Application.Services
             {
                 if (participante.UsuarioId != pagador.Id)
                 {
-                    var notificacion = new Notificacion(participante.UsuarioId, mensaje);
+                    var notificacion = new Notificacion(participante.UsuarioId, mensaje, viaje.Id);
                     _notificacionRepository.Add(notificacion);
                 }
             }

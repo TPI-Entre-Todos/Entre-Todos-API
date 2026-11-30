@@ -27,8 +27,22 @@ namespace Web.Controllers
         [Authorize(Roles = "Admin")]
         public IActionResult Post([FromBody] NotificacionCreateDto dto)
         {
-            var resultado = _serviceNotificacion.CrearNotificacion(dto);
+            int adminId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
+            var resultado = _serviceNotificacion.CrearNotificacion(dto, adminId);
             return Ok(resultado);
+        }
+
+        // GET: api/Notificacion/enviadas (historial de las mandadas a mano por los Admins)
+        // GET: api/Notificacion/enviadas?soloMias=true (sólo las del Admin autenticado)
+        [HttpGet("enviadas")]
+        [Authorize(Roles = "Admin")]
+        public IActionResult GetEnviadas([FromQuery] bool soloMias = false)
+        {
+            int? adminId = soloMias
+                ? int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value)
+                : null;
+            var enviadas = _serviceNotificacion.ObtenerEnviadas(adminId);
+            return Ok(enviadas);
         }
 
         // GET: api/Notificacion (Traer las notificaciones del usuario autenticado)
