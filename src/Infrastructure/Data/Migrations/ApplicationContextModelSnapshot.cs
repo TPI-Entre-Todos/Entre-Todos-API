@@ -37,6 +37,7 @@ namespace Infrastructure.Data.Migrations
                         .HasColumnType("decimal(65,30)");
 
                     b.Property<decimal>("MontoPagado")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(65,30)");
 
                     b.Property<int>("ParticipanteId")
@@ -265,6 +266,7 @@ namespace Infrastructure.Data.Migrations
                         .HasColumnType("datetime(6)");
 
                     b.Property<decimal>("SaldoTotal")
+                        .IsConcurrencyToken()
                         .HasColumnType("decimal(65,30)");
 
                     b.Property<int>("UsuarioId")
@@ -275,9 +277,10 @@ namespace Infrastructure.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UsuarioId");
-
                     b.HasIndex("ViajeId");
+
+                    b.HasIndex("UsuarioId", "ViajeId")
+                        .IsUnique();
 
                     b.ToTable("ParticipantesViaje");
                 });

@@ -36,6 +36,7 @@ if (builder.Environment.IsProduction())
 builder.Services.AddControllers();
 builder.Services.AddTransient<GlobalExceptionHandlingMiddleware>();
 
+builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IViajeRepository, ViajeRepository>();
 builder.Services.AddScoped<IViajeService, ViajeService>();
 builder.Services.AddScoped<IUsuarioRepository, UsuarioRepository>();
@@ -47,6 +48,7 @@ builder.Services.AddScoped<IInvitacionService>(sp => new InvitacionService(
     sp.GetRequiredService<IParticipanteViajeRepository>(),
     sp.GetRequiredService<IViajeRepository>(),
     sp.GetRequiredService<IUsuarioRepository>(),
+    sp.GetRequiredService<IUnitOfWork>(),
     builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:5173"));
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IParticipanteViajeRepository, ParticipanteViajeRepository>();

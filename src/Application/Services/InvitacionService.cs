@@ -17,6 +17,7 @@ namespace Application.Services
         private readonly IParticipanteViajeRepository _participanteRepository;
         private readonly IViajeRepository _viajeRepository;
         private readonly IUsuarioRepository _usuarioRepository;
+        private readonly IUnitOfWork _unitOfWork;
         private readonly string _frontendBaseUrl;
 
         public InvitacionService(
@@ -25,6 +26,7 @@ namespace Application.Services
             IParticipanteViajeRepository participanteRepository,
             IViajeRepository viajeRepository,
             IUsuarioRepository usuarioRepository,
+            IUnitOfWork unitOfWork,
             string frontendBaseUrl) // URL del front para el link del email (config: Frontend:BaseUrl)
         {
             _invitacionRepository = invitacionRepository;
@@ -32,6 +34,7 @@ namespace Application.Services
             _participanteRepository = participanteRepository;
             _viajeRepository = viajeRepository;
             _usuarioRepository = usuarioRepository;
+            _unitOfWork = unitOfWork;
             _frontendBaseUrl = frontendBaseUrl.TrimEnd('/');
         }
 
@@ -136,11 +139,15 @@ namespace Application.Services
             if (_participanteRepository.GetByIds(usuarioId, invitacion.ViajeId) != null)
                 throw new BadRequestException("Ya sos parte de este viaje.");
 
-            _participanteRepository.Add(new ParticipanteViaje(usuarioId, invitacion.ViajeId, false));
+            // Juntos: si falla el segundo guardado, no queda dentro del viaje con la invitación pendiente.
+            _unitOfWork.EjecutarEnTransaccion(() =>
+            {
+                _participanteRepository.Add(new ParticipanteViaje(usuarioId, invitacion.ViajeId, false));
 
-            invitacion.Estado = EstadoInvitacion.Aceptada;
-            invitacion.FechaRespuesta = DateTime.UtcNow;
-            _invitacionRepository.Update(invitacion);
+                invitacion.Estado = EstadoInvitacion.Aceptada;
+                invitacion.FechaRespuesta = DateTime.UtcNow;
+                _invitacionRepository.Update(invitacion);
+            });
 
             return InvitacionDto.Create(invitacion);
         }

@@ -53,6 +53,27 @@ namespace Infrastructure.Data
                 pago.Property(p => p.ComprobanteKey).HasMaxLength(300);
             });
 
+            // Control de concurrencia optimista sobre los montos que se acumulan. EF agrega
+            // "AND <columna> = <valor leído>" al WHERE de cada UPDATE/DELETE: si otro request la
+            // cambió entre la lectura y la escritura, no se actualiza ninguna fila y EF lanza
+            // DbUpdateConcurrencyException (409 en el middleware) en vez de pisar el valor.
+            // Sin esto, dos pagos simultáneos sobre la misma deuda pasaban los dos la validación
+            // de saldo pendiente y uno de los dos incrementos se perdía.
+            modelBuilder.Entity<DetalleGasto>()
+                .Property(d => d.MontoPagado)
+                .IsConcurrencyToken();
+
+            modelBuilder.Entity<ParticipanteViaje>()
+                .Property(p => p.SaldoTotal)
+                .IsConcurrencyToken();
+
+            // Un usuario no puede estar dos veces en el mismo viaje. El chequeo del service no
+            // alcanza si llegan dos requests juntos (doble clic en "Aceptar invitación"): los dos
+            // leen "no está" antes de que alguno guarde. La base lo garantiza en el INSERT.
+            modelBuilder.Entity<ParticipanteViaje>()
+                .HasIndex(p => new { p.UsuarioId, p.ViajeId })
+                .IsUnique();
+
             // 1. Configuración de Relación: Un Gasto pertenece a un ParticipanteViaje (El que pagó)
             modelBuilder.Entity<Gasto>()
                 .HasOne(g => g.Participante)

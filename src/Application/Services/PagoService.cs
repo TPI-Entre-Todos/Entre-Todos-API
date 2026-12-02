@@ -20,6 +20,7 @@ namespace Application.Services
         private readonly IUsuarioRepository _usuarioRepository;
         private readonly IViajeRepository _viajeRepository;
         private readonly IFileStorageService _fileStorage;
+        private readonly IUnitOfWork _unitOfWork;
 
         private const string ContenedorComprobantes = "pagos";
         private const long TamanioMaximoComprobanteBytes = 5 * 1024 * 1024; // 5 MB
@@ -33,9 +34,11 @@ namespace Application.Services
             INotificacionRepository notificacionRepository,
             IUsuarioRepository usuarioRepository,
             IViajeRepository viajeRepository,
-            IFileStorageService fileStorage)
+            IFileStorageService fileStorage,
+            IUnitOfWork unitOfWork)
         {
             _fileStorage = fileStorage;
+            _unitOfWork = unitOfWork;
             _pagoRepository = pagoRepository;
             _gastoRepository = gastoRepository;
             _detalleGastoRepository = detalleGastoRepository;
@@ -63,7 +66,22 @@ namespace Application.Services
         }
 
 
-        public PagoDto PagarSimple(PagoSimpleRequest request, int usuarioId, bool esAdmin)
+        // Cada alta, edición o baja de un pago toca varios detalles y saldos con guardados
+        // separados: van en una transacción para que un error a mitad de camino no deje la mitad
+        // aplicada (por ejemplo, un detalle marcado como pagado sin el Pago que lo respalde).
+        public PagoDto PagarSimple(PagoSimpleRequest request, int usuarioId, bool esAdmin) =>
+            _unitOfWork.EjecutarEnTransaccion(() => PagarSimpleSinTransaccion(request, usuarioId, esAdmin));
+
+        public PagoDto PagarMultiple(PagoMultipleRequest request, int usuarioId, bool esAdmin) =>
+            _unitOfWork.EjecutarEnTransaccion(() => PagarMultipleSinTransaccion(request, usuarioId, esAdmin));
+
+        public PagoDto ActualizarSimple(int id, PagoSimpleRequest request, int usuarioId, bool esAdmin) =>
+            _unitOfWork.EjecutarEnTransaccion(() => ActualizarSimpleSinTransaccion(id, request, usuarioId, esAdmin));
+
+        public PagoDto ActualizarMultiple(int id, PagoMultipleRequest request, int usuarioId, bool esAdmin) =>
+            _unitOfWork.EjecutarEnTransaccion(() => ActualizarMultipleSinTransaccion(id, request, usuarioId, esAdmin));
+
+        private PagoDto PagarSimpleSinTransaccion(PagoSimpleRequest request, int usuarioId, bool esAdmin)
         {
             ValidarPagoBase(request);
             if (request.DetalleGastoId <= 0)
@@ -103,7 +121,7 @@ namespace Application.Services
             return PagoDto.Create(pago);
         }
 
-        public PagoDto PagarMultiple(PagoMultipleRequest request, int usuarioId, bool esAdmin)
+        private PagoDto PagarMultipleSinTransaccion(PagoMultipleRequest request, int usuarioId, bool esAdmin)
         {
             ValidarPagoBase(request);
             if (request.DetallesPagados == null || request.DetallesPagados.Count == 0)
@@ -182,7 +200,7 @@ namespace Application.Services
             return detallesEntidades;
         }
 
-        public PagoDto ActualizarSimple(int id, PagoSimpleRequest request, int usuarioId, bool esAdmin)
+        private PagoDto ActualizarSimpleSinTransaccion(int id, PagoSimpleRequest request, int usuarioId, bool esAdmin)
         {
             ValidarPagoBase(request);
             if (request.DetalleGastoId <= 0)
@@ -220,7 +238,7 @@ namespace Application.Services
             return PagoDto.Create(_pagoRepository.Update(existing));
         }
 
-        public PagoDto ActualizarMultiple(int id, PagoMultipleRequest request, int usuarioId, bool esAdmin)
+        private PagoDto ActualizarMultipleSinTransaccion(int id, PagoMultipleRequest request, int usuarioId, bool esAdmin)
         {
             ValidarPagoBase(request);
             if (request.DetallesPagados == null || request.DetallesPagados.Count == 0)
@@ -310,18 +328,22 @@ namespace Application.Services
                 aEliminar.AddRange(_pagoRepository.GetByGrupoPagoId(pago.GrupoPagoId.Value)
                     .Where(p => p.Id != pago.Id && p.ViajeId == pago.ViajeId));
 
-            foreach (var item in aEliminar)
+            // Todo el grupo se revierte y se borra junto, o no se toca nada.
+            _unitOfWork.EjecutarEnTransaccion(() =>
             {
-                if (item.DetallesPagados.Count > 0)
+                foreach (var item in aEliminar)
                 {
-                    var destinatario = _participanteRepository.GetById(item.DestinatarioId)
-                        ?? throw new NotFoundException("Participante destinatario no encontrado");
+                    if (item.DetallesPagados.Count > 0)
+                    {
+                        var destinatario = _participanteRepository.GetById(item.DestinatarioId)
+                            ?? throw new NotFoundException("Participante destinatario no encontrado");
 
-                    RevertirDetallesGasto(item.DetallesPagados.ToList(), destinatario);
+                        RevertirDetallesGasto(item.DetallesPagados.ToList(), destinatario);
+                    }
+
+                    _pagoRepository.Delete(item.Id);
                 }
-
-                _pagoRepository.Delete(item.Id);
-            }
+            });
 
             // Los archivos se borran recién con los pagos ya eliminados de la base: si algo
             // fallara antes, no queremos pagos que apunten a comprobantes inexistentes.

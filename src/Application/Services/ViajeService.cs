@@ -16,15 +16,18 @@ namespace Application.Services
         private readonly IViajeRepository _viajeRepository;
         private readonly IParticipanteViajeRepository _participanteViajeRepository;
         private readonly IFileStorageService _fileStorageService;
+        private readonly IUnitOfWork _unitOfWork;
 
         public ViajeService(
             IViajeRepository viajeRepository,
             IParticipanteViajeRepository participanteViajeRepository,
-            IFileStorageService fileStorageService)
+            IFileStorageService fileStorageService,
+            IUnitOfWork unitOfWork)
         {
             _viajeRepository = viajeRepository;
             _participanteViajeRepository = participanteViajeRepository;
             _fileStorageService = fileStorageService;
+            _unitOfWork = unitOfWork;
         }
 
         public ViajeDto Add(ViajeRequest request, int userIdClaim)
@@ -39,10 +42,14 @@ namespace Application.Services
                 request.FechaFin
             );
 
-            _viajeRepository.Add(viaje);
+            // Juntos: un viaje sin su organizador quedaría sin nadie que pueda gestionarlo.
+            _unitOfWork.EjecutarEnTransaccion(() =>
+            {
+                _viajeRepository.Add(viaje);
 
-            var participante = new ParticipanteViaje(userIdClaim, viaje.Id, true);
-            _participanteViajeRepository.Add(participante);
+                var participante = new ParticipanteViaje(userIdClaim, viaje.Id, true);
+                _participanteViajeRepository.Add(participante);
+            });
 
             return ViajeDto.Create(viaje);
         }
