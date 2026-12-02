@@ -16,14 +16,16 @@ namespace Application.Services
         private readonly IViajeRepository _viajeRepository;
         private readonly IUsuarioRepository _usuarioRepository;
         private readonly IFileStorageService _fileStorage;
+        private readonly IUnitOfWork _unitOfWork;
 
         private const string ContenedorComprobantes = "comprobantes";
         private const long TamanioMaximoComprobanteBytes = 5 * 1024 * 1024; // 5 MB
         private static readonly TimeSpan VigenciaUrlComprobante = TimeSpan.FromMinutes(15);
 
-        public GastoService(IGastoRepository gastoRepository, IParticipanteViajeRepository participanteViajeRepository, INotificacionRepository notificacionRepository, IViajeRepository viajeRepository, IUsuarioRepository usuarioRepository, IFileStorageService fileStorage)
+        public GastoService(IGastoRepository gastoRepository, IParticipanteViajeRepository participanteViajeRepository, INotificacionRepository notificacionRepository, IViajeRepository viajeRepository, IUsuarioRepository usuarioRepository, IFileStorageService fileStorage, IUnitOfWork unitOfWork)
         {
             _fileStorage = fileStorage;
+            _unitOfWork = unitOfWork;
             _gastoRepository = gastoRepository;
             _participanteViajeRepository = participanteViajeRepository;
             _notificacionRepository = notificacionRepository;
@@ -263,7 +265,7 @@ namespace Application.Services
                     "Este gasto ya tiene pagos registrados. Eliminá primero esos pagos para poder borrarlo.");
 
             var comprobanteKey = gasto.ComprobanteKey;
-            _gastoRepository.DeleteWithSaldoReversal(id);
+            _unitOfWork.EjecutarEnTransaccion(() => _gastoRepository.DeleteWithSaldoReversal(id));
 
             if (!string.IsNullOrEmpty(comprobanteKey))
             {
@@ -345,7 +347,17 @@ namespace Application.Services
 
         // ─── Persistencia compartida ──────────────────────────────────────────────
 
+        // El gasto, sus detalles, los saldos y las notificaciones se guardan juntos o no se guarda nada.
         private GastoDto PersistirActualizacion(
+            Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
+            DateTime? fecha, string? categoria,
+            TipoDivision tipoDivision, Dictionary<int, decimal> montosNuevos)
+        {
+            return _unitOfWork.EjecutarEnTransaccion(() => PersistirActualizacionSinTransaccion(
+                gastoExistente, nuevoPagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosNuevos));
+        }
+
+        private GastoDto PersistirActualizacionSinTransaccion(
             Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosNuevos)
@@ -443,7 +455,17 @@ namespace Application.Services
                 ?? throw new BadRequestException("El gasto no existe.");
         }
 
+        // El gasto, sus detalles, los saldos y las notificaciones se guardan juntos o no se guarda nada.
         private GastoDto PersistirGasto(
+            int viajeId, int pagadorId, string descripcion, decimal monto,
+            DateTime? fecha, string? categoria,
+            TipoDivision tipoDivision, Dictionary<int, decimal> montosCalculados)
+        {
+            return _unitOfWork.EjecutarEnTransaccion(() => PersistirGastoSinTransaccion(
+                viajeId, pagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosCalculados));
+        }
+
+        private GastoDto PersistirGastoSinTransaccion(
             int viajeId, int pagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosCalculados)

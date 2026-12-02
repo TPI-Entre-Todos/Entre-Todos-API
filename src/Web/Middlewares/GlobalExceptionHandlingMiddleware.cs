@@ -1,6 +1,8 @@
 using System.Net;
 using Domain.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
 
 namespace Web.Middlewares
 {
@@ -34,6 +36,15 @@ namespace Web.Middlewares
                 UnauthorizedException ex => (HttpStatusCode.Unauthorized, "Unauthorized", ex.Message),
                 Domain.Exceptions.UnauthorizedAccessException ex => (HttpStatusCode.Forbidden, "Forbidden", ex.Message),
                 ArgumentException ex => (HttpStatusCode.BadRequest, "Bad request", ex.Message),
+                // Otro request modificó los mismos saldos o deudas al mismo tiempo (ver
+                // IsConcurrencyToken en ApplicationContext). La transacción ya deshizo todo.
+                DbUpdateConcurrencyException => (HttpStatusCode.Conflict, "Conflict",
+                    "Otra persona modificó estos datos al mismo tiempo. Recargá e intentá de nuevo."),
+                // Un índice único rechazó el INSERT/UPDATE (por ejemplo, el mismo usuario dos veces
+                // en un viaje). Va después del caso anterior: DbUpdateConcurrencyException también
+                // es una DbUpdateException.
+                DbUpdateException { InnerException: MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry } } =>
+                    (HttpStatusCode.Conflict, "Conflict", "Ese registro ya existe. Recargá e intentá de nuevo."),
                 _ => (HttpStatusCode.InternalServerError, "Server error", "Ocurrio un error inesperado.")
             };
 
