@@ -80,8 +80,9 @@ src/
 
 ## Requisitos previos
 
-- .NET SDK 10.0 o superior
-- MySQL 8.x
+- .NET SDK 10.0.400 o superior. Con VS Code, la extensión de C# no carga los proyectos con un SDK anterior (por ejemplo 10.0.201) y muestra "Instalación del SDK de .NET" en el Médico de C#. Se verifica con `dotnet --list-sdks`.
+- MySQL 8.x corriendo en `localhost:3306`. La base `EntreTodosDB` no hace falta crearla: la crean las migraciones al arrancar.
+- AWS CLI, para cargar las credenciales de AWS (paso 4).
 - Visual Studio 2022 o VS Code con C# Dev Kit
 
 ## Instalación y configuración
