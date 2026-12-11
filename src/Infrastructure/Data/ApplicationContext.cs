@@ -14,6 +14,7 @@ namespace Infrastructure.Data
         public DbSet<Gasto> Gastos { get; set; }
         public DbSet<Notificacion> Notificaciones { get; set; }
         public DbSet<DetalleGasto> DetallesGasto { get; set; }
+        public DbSet<Liquidacion> Liquidaciones { get; set; }
 
         public ApplicationContext(DbContextOptions<ApplicationContext> options)
             : base(options)
@@ -130,6 +131,29 @@ namespace Infrastructure.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            // Liquidación ("Quedar a mano"): mismas reglas que Pago para el viaje y las partes.
+            // Los tramos apuntan a ella con SetNull: si la base borra la liquidación en cascada
+            // (al borrar el viaje), no choca con los pagos que todavía la referencian.
+            modelBuilder.Entity<Liquidacion>(liquidacion =>
+            {
+                liquidacion.HasOne(l => l.Viaje)
+                    .WithMany()
+                    .HasForeignKey(l => l.ViajeId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                liquidacion.HasOne(l => l.Remitente)
+                    .WithMany()
+                    .HasForeignKey(l => l.RemitenteId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                liquidacion.HasOne(l => l.Destinatario)
+                    .WithMany()
+                    .HasForeignKey(l => l.DestinatarioId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                liquidacion.HasMany(l => l.Tramos)
+                    .WithOne(p => p.Liquidacion)
+                    .HasForeignKey(p => p.LiquidacionId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
             // Si se borra el viaje o la cuenta del Admin, la notificación queda (sin el enlace).
             modelBuilder.Entity<Notificacion>(notificacion =>
             {
@@ -165,6 +189,7 @@ namespace Infrastructure.Data
 
             modelBuilder.Entity<Notificacion>().Property(n => n.Fecha).HasConversion(aUtc);
             modelBuilder.Entity<Pago>().Property(p => p.Fecha).HasConversion(aUtc);
+            modelBuilder.Entity<Liquidacion>().Property(l => l.Fecha).HasConversion(aUtc);
             modelBuilder.Entity<ParticipanteViaje>().Property(p => p.FechaIngreso).HasConversion(aUtc);
             modelBuilder.Entity<Usuario>().Property(u => u.FechaRegistro).HasConversion(aUtc);
             modelBuilder.Entity<Viaje>().Property(v => v.FechaCreacion).HasConversion(aUtc);
