@@ -15,6 +15,9 @@ public class PagoDto
     // aparte (GET /api/Pago/{id}/comprobante), que valida que quien la pide sea del viaje.
     public bool TieneComprobante { get; set; }
     public Guid? GrupoPagoId { get; set; }
+    // Si el pago es un tramo de una liquidación ("Quedar a mano"), la operación completa.
+    public int? LiquidacionId { get; set; }
+    public LiquidacionResumenDto? Liquidacion { get; set; }
     public List<DetalleGastoPagadoDto> DetallesPagados { get; set; } = [];
 
     public static PagoDto Create(Pago pago)
@@ -33,6 +36,8 @@ public class PagoDto
             Metodo = pago.Metodo,
             TieneComprobante = !string.IsNullOrEmpty(pago.ComprobanteKey),
             GrupoPagoId = pago.GrupoPagoId,
+            LiquidacionId = pago.LiquidacionId,
+            Liquidacion = LiquidacionResumenDto.Create(pago.Liquidacion),
             DetallesPagados = pago.DetallesPagados
                 .Select(pd => new DetalleGastoPagadoDto
                 {
