@@ -21,7 +21,12 @@ namespace Domain.Entities
         // Al eliminar uno se eliminan todos los del grupo.
         public Guid? GrupoPagoId { get; set; }
 
+        // Si el pago es un tramo de una liquidación ("Quedar a mano"), la operación a la que
+        // pertenece. Los tramos no se editan sueltos: se elimina y se registra de nuevo.
+        public int? LiquidacionId { get; set; }
+
         // Propiedades de navegación
+        public Liquidacion? Liquidacion { get; set; }
         public Viaje? Viaje { get; set; }
         public ParticipanteViaje? Remitente { get; set; }
         public ParticipanteViaje? Destinatario { get; set; }

@@ -18,5 +18,7 @@ namespace Application.Interfaces
         List<PagoDto> GetByViajeId(int viajeId, int usuarioId, bool esAdmin);
         List<PagoDto> GetByParticipanteId(int participanteId, int usuarioId, bool esAdmin);
         List<SaldoDto> CalcularSaldosDelViaje(int viajeId);
+        LiquidacionPlanDto ObtenerPlanLiquidacion(int viajeId, int usuarioId, bool esAdmin);
+        LiquidacionDto RegistrarLiquidacion(int viajeId, LiquidacionRequest request, int usuarioId, bool esAdmin);
     }
 }

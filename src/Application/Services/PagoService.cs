@@ -21,8 +21,12 @@ namespace Application.Services
         private readonly IViajeRepository _viajeRepository;
         private readonly IFileStorageService _fileStorage;
         private readonly IUnitOfWork _unitOfWork;
+        private readonly ILiquidacionRepository _liquidacionRepository;
 
         private const string ContenedorComprobantes = "pagos";
+        // Método de los tramos de una liquidación entre intermedios (el primer tramo lleva el real).
+        // No es "Compensación": el front ya le da otro significado.
+        private const string MetodoTramoLiquidacion = "Liquidación";
         private const long TamanioMaximoComprobanteBytes = 5 * 1024 * 1024; // 5 MB
         private static readonly TimeSpan VigenciaUrlComprobante = TimeSpan.FromMinutes(15);
 
@@ -35,10 +39,12 @@ namespace Application.Services
             IUsuarioRepository usuarioRepository,
             IViajeRepository viajeRepository,
             IFileStorageService fileStorage,
-            IUnitOfWork unitOfWork)
+            IUnitOfWork unitOfWork,
+            ILiquidacionRepository liquidacionRepository)
         {
             _fileStorage = fileStorage;
             _unitOfWork = unitOfWork;
+            _liquidacionRepository = liquidacionRepository;
             _pagoRepository = pagoRepository;
             _gastoRepository = gastoRepository;
             _detalleGastoRepository = detalleGastoRepository;
@@ -322,7 +328,8 @@ namespace Application.Services
             ValidarPermisoGestion(pago, usuarioId, esAdmin, "eliminarlo");
             ObtenerViajeActivo(pago.ViajeId);
 
-            // Los pagos de un mismo grupo (p. ej. una compensación) se eliminan juntos.
+            // Los pagos de un mismo grupo (una compensación o los tramos de una liquidación) se
+            // eliminan juntos.
             var aEliminar = new List<Pago> { pago };
             if (pago.GrupoPagoId.HasValue)
                 aEliminar.AddRange(_pagoRepository.GetByGrupoPagoId(pago.GrupoPagoId.Value)
@@ -343,6 +350,10 @@ namespace Application.Services
 
                     _pagoRepository.Delete(item.Id);
                 }
+
+                // Con todos sus tramos revertidos y borrados, la liquidación ya no representa nada.
+                foreach (var liquidacionId in aEliminar.Select(p => p.LiquidacionId).OfType<int>().Distinct())
+                    _liquidacionRepository.Delete(liquidacionId);
             });
 
             // Los archivos se borran recién con los pagos ya eliminados de la base: si algo
@@ -410,7 +421,8 @@ namespace Application.Services
         }
 
         // Puede gestionar un pago (eliminarlo o cargar su comprobante) quien lo hizo (el remitente),
-        // un organizador del viaje o un Admin.
+        // un organizador del viaje o un Admin. En los tramos de una liquidación cuenta quien hizo
+        // la liquidación: en "Sofia le paga a Agustín", el tramo Carlos → Agustín también es de Sofia.
         private void ValidarPermisoGestion(Pago pago, int usuarioId, bool esAdmin, string accion)
         {
             if (esAdmin) return;
@@ -418,7 +430,8 @@ namespace Application.Services
             var participante = _participanteRepository.GetByIds(usuarioId, pago.ViajeId)
                 ?? throw new Domain.Exceptions.UnauthorizedAccessException("No pertenecés a este viaje.");
 
-            if (participante.EsOrganizador || participante.Id == pago.RemitenteId) return;
+            var remitenteId = pago.Liquidacion?.RemitenteId ?? pago.RemitenteId;
+            if (participante.EsOrganizador || participante.Id == remitenteId) return;
 
             throw new Domain.Exceptions.UnauthorizedAccessException(
                 $"Solo quien hizo el pago, un organizador del viaje o un administrador puede {accion}.");
@@ -464,6 +477,10 @@ namespace Application.Services
                 .ToList();
             if (existentes.Count == 0) return; // Grupo nuevo.
 
+            // Los tramos de una liquidación los arma el back: sumarle un pago la desarmaría.
+            if (existentes.Any(p => p.LiquidacionId.HasValue))
+                throw new BadRequestException("No se puede sumar un pago a una liquidación.");
+
             if (existentes.Any(p => p.ViajeId != viajeId))
                 throw new BadRequestException("El grupo de pagos indicado pertenece a otro viaje.");
 
@@ -481,6 +498,10 @@ namespace Application.Services
         // que el usuario podría registrar. No se permite moverlo a otro viaje.
         private void ValidarEdicion(Pago existing, PagoBaseRequest request, int usuarioId, bool esAdmin)
         {
+            // Editar un tramo suelto rompería la cadena: los intermedios quedarían con saldo distinto de cero.
+            if (existing.LiquidacionId.HasValue)
+                throw new BadRequestException("Este pago es parte de una liquidación: eliminala y volvé a registrarla.");
+
             ValidarPermisoGestion(existing, usuarioId, esAdmin, "editarlo");
 
             if (existing.ViajeId != request.ViajeId)
@@ -493,13 +514,15 @@ namespace Application.Services
         }
 
         // Un viaje finalizado es de solo lectura: no admite altas ni cambios de pagos.
-        private void ObtenerViajeActivo(int viajeId)
+        private Viaje ObtenerViajeActivo(int viajeId)
         {
             var viaje = _viajeRepository.GetById(viajeId)
                 ?? throw new NotFoundException("Viaje no encontrado");
 
             if (viaje.Estado == "Finalizado")
                 throw new BadRequestException("El viaje está finalizado. Reabrilo para registrar o modificar pagos.");
+
+            return viaje;
         }
 
         public List<PagoDto> GetByViajeId(int viajeId, int usuarioId, bool esAdmin)
@@ -531,6 +554,16 @@ namespace Application.Services
 
             var resumenSaldos = new List<SaldoDto>();
 
+            // Una liquidación cuenta como una sola transferencia de su remitente a su destinatario:
+            // contar sus tramos les sumaría a los intermedios plata que nunca movieron.
+            var movimientos = pagos.Where(pago => !pago.LiquidacionId.HasValue)
+                .Select(pago => (pago.RemitenteId, pago.DestinatarioId, pago.Monto))
+                .Concat(pagos.Where(pago => pago.Liquidacion != null)
+                    .Select(pago => pago.Liquidacion!)
+                    .DistinctBy(l => l.Id)
+                    .Select(l => (l.RemitenteId, l.DestinatarioId, l.Monto)))
+                .ToList();
+
             foreach (var p in participantes)
             {
                 var saldo = new SaldoDto
@@ -547,10 +580,10 @@ namespace Application.Services
                                                .Sum(dg => dg.MontoDebe),
 
                     // Suma las transferencias directas que mandó
-                    TransferenciasEnviadas = pagos.Where(pago => pago.RemitenteId == p.Id).Sum(pago => pago.Monto),
+                    TransferenciasEnviadas = movimientos.Where(m => m.RemitenteId == p.Id).Sum(m => m.Monto),
 
                     // Suma las transferencias directas que recibió de otros deudores
-                    TransferenciasRecibidas = pagos.Where(pago => pago.DestinatarioId == p.Id).Sum(pago => pago.Monto)
+                    TransferenciasRecibidas = movimientos.Where(m => m.DestinatarioId == p.Id).Sum(m => m.Monto)
                 };
 
                 resumenSaldos.Add(saldo);
@@ -558,6 +591,192 @@ namespace Application.Services
 
             return resumenSaldos;
         }
+
+        // ─── Liquidación optimizada ("Quedar a mano") ─────────────────────────────────
+
+        public LiquidacionPlanDto ObtenerPlanLiquidacion(int viajeId, int usuarioId, bool esAdmin)
+        {
+            var viaje = _viajeRepository.GetById(viajeId)
+                ?? throw new NotFoundException("Viaje no encontrado");
+            ValidarMiembroDelViaje(viajeId, usuarioId, esAdmin);
+
+            var nombres = _participanteRepository.GetByViajeId(viajeId)
+                .ToDictionary(p => p.Id, NombreDe);
+            var capacidades = ArmarCapacidades(_gastoRepository.GetByViajeId(viajeId));
+            var plan = CalculadoraLiquidacion.CalcularPlan(CalculadoraLiquidacion.SaldosNetos(capacidades), capacidades);
+
+            return new LiquidacionPlanDto
+            {
+                ViajeId = viaje.Id,
+                Moneda = viaje.Moneda,
+                Transferencias = plan.Select(t => new TransferenciaSugeridaDto
+                {
+                    RemitenteId = t.RemitenteId,
+                    RemitenteNombre = nombres.GetValueOrDefault(t.RemitenteId, $"Participante {t.RemitenteId}"),
+                    DestinatarioId = t.DestinatarioId,
+                    DestinatarioNombre = nombres.GetValueOrDefault(t.DestinatarioId, $"Participante {t.DestinatarioId}"),
+                    Monto = t.Monto
+                }).ToList()
+            };
+        }
+
+        public LiquidacionDto RegistrarLiquidacion(int viajeId, LiquidacionRequest request, int usuarioId, bool esAdmin) =>
+            _unitOfWork.EjecutarEnTransaccion(() => RegistrarLiquidacionSinTransaccion(viajeId, request, usuarioId, esAdmin));
+
+        // "Sofia le paga a Agustín $100" se registra como Pagos comunes que siguen las deudas:
+        // Sofia → Carlos (cancela lo que Sofia le debe a Carlos) y Carlos → Agustín (cancela lo
+        // que Carlos le debe a Agustín). Cada tramo cumple la misma regla que cualquier pago
+        // (el detalle es del remitente y el gasto lo pagó el destinatario), así que eliminarlo
+        // con DeleteAsync revierte todo como siempre.
+        private LiquidacionDto RegistrarLiquidacionSinTransaccion(int viajeId, LiquidacionRequest request, int usuarioId, bool esAdmin)
+        {
+            if (request.RemitenteId <= 0) throw new BadRequestException("El Remitente debe ser válido");
+            if (request.DestinatarioId <= 0) throw new BadRequestException("El Destinatario debe ser válido");
+            if (request.RemitenteId == request.DestinatarioId) throw new BadRequestException("Un participante no puede transferirse plata a sí mismo.");
+            if (!request.Monto.HasValue || request.Monto.Value <= 0) throw new BadRequestException("El monto es requerido y debe ser mayor a 0");
+            if (string.IsNullOrWhiteSpace(request.Metodo)) throw new BadRequestException("El método de pago es requerido");
+
+            var monto = request.Monto.Value;
+            var viaje = ObtenerViajeActivo(viajeId);
+            ValidarPermisoRegistro(viajeId, request.RemitenteId, request.DestinatarioId, usuarioId, esAdmin);
+
+            // Las mismas instancias (rastreadas por el contexto) se usan en todos los tramos, así
+            // el saldo de un intermedio suma y resta sobre el mismo objeto.
+            var participantes = _participanteRepository.GetByViajeId(viajeId).ToDictionary(p => p.Id);
+            var remitente = participantes.GetValueOrDefault(request.RemitenteId)
+                ?? _participanteRepository.GetById(request.RemitenteId)
+                ?? throw new NotFoundException("Participante remitente no encontrado");
+            var destinatario = participantes.GetValueOrDefault(request.DestinatarioId)
+                ?? _participanteRepository.GetById(request.DestinatarioId)
+                ?? throw new NotFoundException("Participante destinatario no encontrado");
+            ValidarParticipantesDelViaje(remitente, destinatario, viajeId);
+
+            var gastos = _gastoRepository.GetByViajeId(viajeId);
+            var capacidades = ArmarCapacidades(gastos);
+            var saldos = CalculadoraLiquidacion.SaldosNetos(capacidades);
+
+            var deudaRemitente = -saldos.GetValueOrDefault(remitente.Id);
+            if (monto > deudaRemitente)
+                throw new BadRequestException(deudaRemitente > 0
+                    ? $"{NombreDe(remitente)} debe {Pesos(deudaRemitente)} en total: no puede liquidar {Pesos(monto)}."
+                    : $"{NombreDe(remitente)} no tiene deudas pendientes en el viaje.");
+
+            var creditoDestinatario = saldos.GetValueOrDefault(destinatario.Id);
+            if (monto > creditoDestinatario)
+                throw new BadRequestException(creditoDestinatario > 0
+                    ? $"{NombreDe(destinatario)} tiene {Pesos(creditoDestinatario)} para cobrar: no puede recibir {Pesos(monto)}."
+                    : $"{NombreDe(destinatario)} no tiene nada para cobrar en el viaje.");
+
+            var (posible, tramos) = CalculadoraLiquidacion.FlujoMaximo(capacidades, remitente.Id, destinatario.Id, monto);
+            if (posible < monto)
+            {
+                var (maximo, _) = CalculadoraLiquidacion.FlujoMaximo(capacidades, remitente.Id, destinatario.Id, decimal.MaxValue);
+                throw new BadRequestException(maximo > 0
+                    ? $"No hay deudas que conecten a {NombreDe(remitente)} con {NombreDe(destinatario)} por ese monto (máximo posible: {Pesos(maximo)})."
+                    : $"No hay deudas que conecten a {NombreDe(remitente)} con {NombreDe(destinatario)}.");
+            }
+
+            var liquidacion = new Liquidacion(viajeId, remitente.Id, destinatario.Id, monto, request.Metodo.Trim());
+            _liquidacionRepository.Add(liquidacion);
+            var grupoPagoId = Guid.NewGuid();
+            var pagos = new List<Pago>();
+
+            foreach (var tramo in tramos)
+            {
+                var deudor = participantes.GetValueOrDefault(tramo.RemitenteId)
+                    ?? throw new NotFoundException($"Participante {tramo.RemitenteId} no encontrado");
+                var acreedor = participantes.GetValueOrDefault(tramo.DestinatarioId)
+                    ?? throw new NotFoundException($"Participante {tramo.DestinatarioId} no encontrado");
+
+                // El tramo que sale del remitente es la plata que se movió de verdad: lleva el
+                // método elegido. Los demás son movimientos de deuda entre intermedios.
+                var metodo = deudor.Id == remitente.Id ? liquidacion.Metodo : MetodoTramoLiquidacion;
+                var pago = new Pago(deudor.Id, acreedor.Id, viajeId, tramo.Monto, metodo)
+                {
+                    GrupoPagoId = grupoPagoId,
+                    LiquidacionId = liquidacion.Id,
+                    Liquidacion = liquidacion
+                };
+                pago.DetallesPagados = ActualizarDetallesGasto(
+                    RepartirEnDetalles(gastos, deudor.Id, acreedor.Id, tramo.Monto), deudor, acreedor, viajeId);
+                _pagoRepository.Add(pago);
+                pagos.Add(pago);
+            }
+
+            NotificarLiquidacion(viaje, liquidacion, remitente, destinatario, pagos, participantes);
+
+            return new LiquidacionDto
+            {
+                LiquidacionId = liquidacion.Id,
+                GrupoPagoId = grupoPagoId,
+                ViajeId = viajeId,
+                RemitenteId = remitente.Id,
+                DestinatarioId = destinatario.Id,
+                Monto = monto,
+                Metodo = liquidacion.Metodo,
+                Fecha = liquidacion.Fecha,
+                Tramos = PagoDto.CreateList(pagos)
+            };
+        }
+
+        private static Dictionary<(int Deudor, int Acreedor), decimal> ArmarCapacidades(List<Gasto> gastos) =>
+            CalculadoraLiquidacion.ArmarCapacidades(gastos.SelectMany(g => g.DetallesGasto
+                .Select(d => (d.ParticipanteId, g.ParticipanteId, d.SaldoPendiente))));
+
+        // Reparte el monto de un tramo entre las deudas pendientes de deudor con acreedor,
+        // empezando por la más vieja.
+        private static List<PagoDetalleGastoItem> RepartirEnDetalles(List<Gasto> gastos, int deudorId, int acreedorId, decimal monto)
+        {
+            var items = new List<PagoDetalleGastoItem>();
+            var restante = monto;
+
+            var pendientes = gastos.Where(g => g.ParticipanteId == acreedorId)
+                .OrderBy(g => g.Fecha).ThenBy(g => g.Id)
+                .SelectMany(g => g.DetallesGasto.Where(d => d.ParticipanteId == deudorId && d.SaldoPendiente > 0));
+
+            foreach (var detalle in pendientes)
+            {
+                if (restante <= 0) break;
+                var aplicado = Math.Min(restante, detalle.SaldoPendiente);
+                items.Add(new PagoDetalleGastoItem { DetalleGastoId = detalle.Id, Monto = aplicado });
+                restante -= aplicado;
+            }
+
+            if (restante > 0)
+                throw new BadRequestException("Las deudas cambiaron mientras se registraba la liquidación. Volvé a calcularla.");
+
+            return items;
+        }
+
+        private void NotificarLiquidacion(Viaje viaje, Liquidacion liquidacion, ParticipanteViaje remitente,
+            ParticipanteViaje destinatario, List<Pago> pagos, Dictionary<int, ParticipanteViaje> participantes)
+        {
+            var nombreRemitente = NombreDe(remitente);
+            var nombreDestinatario = NombreDe(destinatario);
+            var monto = Pesos(liquidacion.Monto);
+
+            _notificacionRepository.Add(new Notificacion(destinatario.UsuarioId,
+                $"{nombreRemitente} registró que te pagó {monto} en el viaje {viaje.Nombre} para quedar a mano.", viaje.Id));
+            _notificacionRepository.Add(new Notificacion(remitente.UsuarioId,
+                $"Se registró tu pago de {monto} a {nombreDestinatario} en el viaje {viaje.Nombre} para quedar a mano.", viaje.Id));
+
+            // A los intermedios les cambian las deudas aunque su saldo no se mueva.
+            var intermedios = pagos.SelectMany(p => new[] { p.RemitenteId, p.DestinatarioId })
+                .Where(id => id != remitente.Id && id != destinatario.Id)
+                .Distinct();
+            foreach (var id in intermedios)
+            {
+                if (!participantes.TryGetValue(id, out var intermedio)) continue;
+                _notificacionRepository.Add(new Notificacion(intermedio.UsuarioId,
+                    $"Con el pago de {nombreRemitente} a {nombreDestinatario} ({monto}) en el viaje {viaje.Nombre} " +
+                    "se saldaron deudas tuyas y deudas con vos por el mismo monto. Tu saldo no cambia.", viaje.Id));
+            }
+        }
+
+        private static string NombreDe(ParticipanteViaje participante) =>
+            participante.Usuario?.Nombre ?? $"Participante {participante.Id}";
+
+        private static string Pesos(decimal monto) => $"${Math.Round(monto, 2):0.##}";
 
         private void ValidarPagoBase(PagoBaseRequest request)
         {

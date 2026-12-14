@@ -113,6 +113,26 @@ namespace Web.Controllers
             return Ok(pagos);
         }
 
+        // ─── Liquidación optimizada ("Quedar a mano") ──────────────────────────────
+        // Plan con la menor cantidad de transferencias para saldar las deudas del viaje.
+        [HttpGet("viaje/{viajeId:int}/liquidacion")]
+        public IActionResult GetPlanLiquidacion(int viajeId)
+        {
+            var (usuarioId, esAdmin) = ObtenerIdentidad();
+            var plan = _pagoService.ObtenerPlanLiquidacion(viajeId, usuarioId, esAdmin);
+            return Ok(plan);
+        }
+
+        // Registra una transferencia del plan como pagos encadenados por las deudas existentes.
+        // Se deshace eliminando cualquiera de sus tramos (DELETE api/Pago/{id}).
+        [HttpPost("viaje/{viajeId:int}/liquidacion")]
+        public IActionResult RegistrarLiquidacion(int viajeId, LiquidacionRequest request)
+        {
+            var (usuarioId, esAdmin) = ObtenerIdentidad();
+            var liquidacion = _pagoService.RegistrarLiquidacion(viajeId, request, usuarioId, esAdmin);
+            return StatusCode(StatusCodes.Status201Created, liquidacion);
+        }
+
         [HttpGet("participante/{participanteId:int}")]
         public IActionResult GetByParticipanteId(int participanteId)
         {

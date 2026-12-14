@@ -138,6 +138,44 @@ namespace Infrastructure.Data.Migrations
                     b.ToTable("Invitaciones");
                 });
 
+            modelBuilder.Entity("Domain.Entities.Liquidacion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DestinatarioId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Fecha")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Metodo")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<decimal>("Monto")
+                        .HasColumnType("decimal(65,30)");
+
+                    b.Property<int>("RemitenteId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ViajeId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DestinatarioId");
+
+                    b.HasIndex("RemitenteId");
+
+                    b.HasIndex("ViajeId");
+
+                    b.ToTable("Liquidaciones");
+                });
+
             modelBuilder.Entity("Domain.Entities.Notificacion", b =>
                 {
                     b.Property<int>("Id")
@@ -197,6 +235,9 @@ namespace Infrastructure.Data.Migrations
                     b.Property<Guid?>("GrupoPagoId")
                         .HasColumnType("char(36)");
 
+                    b.Property<int?>("LiquidacionId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Metodo")
                         .IsRequired()
                         .HasColumnType("longtext");
@@ -213,6 +254,8 @@ namespace Infrastructure.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DestinatarioId");
+
+                    b.HasIndex("LiquidacionId");
 
                     b.HasIndex("RemitenteId");
 
@@ -425,6 +468,33 @@ namespace Infrastructure.Data.Migrations
                     b.Navigation("Viaje");
                 });
 
+            modelBuilder.Entity("Domain.Entities.Liquidacion", b =>
+                {
+                    b.HasOne("Domain.Entities.ParticipanteViaje", "Destinatario")
+                        .WithMany()
+                        .HasForeignKey("DestinatarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.Entities.ParticipanteViaje", "Remitente")
+                        .WithMany()
+                        .HasForeignKey("RemitenteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Domain.Entities.Viaje", "Viaje")
+                        .WithMany()
+                        .HasForeignKey("ViajeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Destinatario");
+
+                    b.Navigation("Remitente");
+
+                    b.Navigation("Viaje");
+                });
+
             modelBuilder.Entity("Domain.Entities.Notificacion", b =>
                 {
                     b.HasOne("Domain.Entities.Usuario", "EnviadaPor")
@@ -458,6 +528,11 @@ namespace Infrastructure.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Domain.Entities.Liquidacion", "Liquidacion")
+                        .WithMany("Tramos")
+                        .HasForeignKey("LiquidacionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("Domain.Entities.ParticipanteViaje", "Remitente")
                         .WithMany("PagosRealizados")
                         .HasForeignKey("RemitenteId")
@@ -471,6 +546,8 @@ namespace Infrastructure.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Destinatario");
+
+                    b.Navigation("Liquidacion");
 
                     b.Navigation("Remitente");
 
@@ -518,6 +595,11 @@ namespace Infrastructure.Data.Migrations
             modelBuilder.Entity("Domain.Entities.Gasto", b =>
                 {
                     b.Navigation("DetallesGasto");
+                });
+
+            modelBuilder.Entity("Domain.Entities.Liquidacion", b =>
+                {
+                    b.Navigation("Tramos");
                 });
 
             modelBuilder.Entity("Domain.Entities.Pago", b =>

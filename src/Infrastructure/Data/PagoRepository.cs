@@ -16,6 +16,7 @@ public class PagoRepository : GenericRepository<Pago>, IPagoRepository
             .Include(p => p.Remitente)
             .Include(p => p.Destinatario)
             .Include(p => p.Viaje)
+            .Include(p => p.Liquidacion)
             .Include(p => p.DetallesPagados).ThenInclude(pd => pd.DetalleGasto)
             .ToList();
     }
@@ -26,6 +27,7 @@ public class PagoRepository : GenericRepository<Pago>, IPagoRepository
             .Include(p => p.Remitente)
             .Include(p => p.Destinatario)
             .Include(p => p.Viaje)
+            .Include(p => p.Liquidacion)
             .Include(p => p.DetallesPagados).ThenInclude(pd => pd.DetalleGasto)
             .FirstOrDefault(p => p.Id == id);
     }
@@ -57,6 +59,7 @@ public class PagoRepository : GenericRepository<Pago>, IPagoRepository
             .Include(p => p.Remitente)
             .Include(p => p.Destinatario)
             .Include(p => p.Viaje)
+            .Include(p => p.Liquidacion)
             .Include(p => p.DetallesPagados).ThenInclude(pd => pd.DetalleGasto)
             .Where(p => p.ViajeId == viajeId)
             .ToList();
@@ -65,6 +68,7 @@ public class PagoRepository : GenericRepository<Pago>, IPagoRepository
     public List<Pago> GetByGrupoPagoId(Guid grupoPagoId)
     {
         return _context.Pagos
+            .Include(p => p.Liquidacion)
             .Include(p => p.DetallesPagados).ThenInclude(pd => pd.DetalleGasto)
             .Where(p => p.GrupoPagoId == grupoPagoId)
             .ToList();
@@ -76,6 +80,7 @@ public class PagoRepository : GenericRepository<Pago>, IPagoRepository
             .Include(p => p.Remitente)
             .Include(p => p.Destinatario)
             .Include(p => p.Viaje)
+            .Include(p => p.Liquidacion)
             .Include(p => p.DetallesPagados).ThenInclude(pd => pd.DetalleGasto)
             .Where(p => p.RemitenteId == participanteId)
             .ToList();

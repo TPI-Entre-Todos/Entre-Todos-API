@@ -54,6 +54,7 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IParticipanteViajeRepository, ParticipanteViajeRepository>();
 builder.Services.AddScoped<IParticipanteViajeService, ParticipanteViajeService>();
 builder.Services.AddScoped<IPagoRepository, PagoRepository>();
+builder.Services.AddScoped<ILiquidacionRepository, LiquidacionRepository>();
 builder.Services.AddScoped<IPagoService, PagoService>();
 builder.Services.AddScoped<IGastoRepository, GastoRepository>();
 builder.Services.AddScoped<IGastoService, GastoService>();
