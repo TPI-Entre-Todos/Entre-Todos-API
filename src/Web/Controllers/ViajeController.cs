@@ -44,6 +44,13 @@ namespace Web.Controllers
             return Ok(viaje);
         }
 
+        [HttpPut("{id:int}")]
+        public IActionResult Update([FromRoute] int id, [FromBody] ViajeRequest request)
+        {
+            var (usuarioId, esAdmin) = ObtenerIdentidad();
+            return Ok(_viajeService.Update(id, request, usuarioId, esAdmin));
+        }
+
         // El archivo llega como multipart/form-data en el campo "archivo".
         [HttpPost("{id:int}/portada")]
         [RequestSizeLimit(6 * 1024 * 1024)]
