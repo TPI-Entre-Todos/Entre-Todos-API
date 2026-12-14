@@ -10,6 +10,12 @@ namespace Application.Interfaces
         ViajeDto? GetById(int id, int userId, bool esAdmin);
 
         /// <summary>
+        /// Edita nombre, descripción, moneda y fechas del viaje. Sólo puede hacerlo el
+        /// organizador o un Admin, y sólo mientras el viaje esté activo.
+        /// </summary>
+        ViajeDto Update(int id, ViajeRequest request, int usuarioAutenticadoId, bool esAdmin);
+
+        /// <summary>
         /// Marca el viaje como finalizado. Sólo puede hacerlo el organizador o un Admin.
         /// </summary>
         ViajeDto Finalizar(int id, int usuarioAutenticadoId, bool esAdmin);

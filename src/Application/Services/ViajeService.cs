@@ -15,17 +15,23 @@ namespace Application.Services
 
         private readonly IViajeRepository _viajeRepository;
         private readonly IParticipanteViajeRepository _participanteViajeRepository;
+        private readonly IGastoRepository _gastoRepository;
+        private readonly IPagoRepository _pagoRepository;
         private readonly IFileStorageService _fileStorageService;
         private readonly IUnitOfWork _unitOfWork;
 
         public ViajeService(
             IViajeRepository viajeRepository,
             IParticipanteViajeRepository participanteViajeRepository,
+            IGastoRepository gastoRepository,
+            IPagoRepository pagoRepository,
             IFileStorageService fileStorageService,
             IUnitOfWork unitOfWork)
         {
             _viajeRepository = viajeRepository;
             _participanteViajeRepository = participanteViajeRepository;
+            _gastoRepository = gastoRepository;
+            _pagoRepository = pagoRepository;
             _fileStorageService = fileStorageService;
             _unitOfWork = unitOfWork;
         }
@@ -93,6 +99,48 @@ namespace Application.Services
                 if (participante == null)
                     throw new Domain.Exceptions.UnauthorizedAccessException("No pertenecés a este viaje.");
             }
+
+            return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
+        }
+
+        public ViajeDto Update(int id, ViajeRequest request, int usuarioAutenticadoId, bool esAdmin)
+        {
+            if (id <= 0)
+                throw new BadRequestException("Id de viaje inválido.");
+
+            ValidarSolicitudDeViaje(request, usuarioAutenticadoId);
+
+            var viaje = _viajeRepository.GetById(id);
+            if (viaje == null)
+                throw new NotFoundException("Viaje no encontrado.");
+
+            if (!esAdmin)
+            {
+                var participante = _participanteViajeRepository.GetByIds(usuarioAutenticadoId, id);
+                if (participante == null || !participante.EsOrganizador)
+                    throw new Domain.Exceptions.UnauthorizedAccessException(
+                        "Sólo el organizador del viaje puede editarlo.");
+            }
+
+            if (viaje.Estado == "Finalizado")
+                throw new BadRequestException("El viaje está finalizado y no admite modificaciones.");
+
+            var monedaNueva = request.Moneda!.Trim();
+
+            // Cambiar la moneda con movimientos cargados dejaría montos y saldos en una
+            // moneda distinta a la que figuran: sólo se permite mientras el viaje esté vacío.
+            if (!string.Equals(viaje.Moneda, monedaNueva, StringComparison.OrdinalIgnoreCase)
+                && (_gastoRepository.GetByViajeId(id).Any() || _pagoRepository.GetByViajeId(id).Any()))
+                throw new BadRequestException(
+                    "No se puede cambiar la moneda de un viaje que ya tiene gastos o pagos registrados.");
+
+            viaje.Nombre = request.Nombre!.Trim();
+            viaje.Descripcion = (request.Descripcion ?? string.Empty).Trim();
+            viaje.Moneda = monedaNueva;
+            viaje.FechaInicio = request.FechaInicio;
+            viaje.FechaFin = request.FechaFin;
+
+            _viajeRepository.Update(viaje);
 
             return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
         }
