@@ -12,10 +12,12 @@ namespace Web.Controllers
     public class ViajeController : ControllerBase
     {
         private readonly IViajeService _viajeService;
+        private readonly IHistorialViajeService _historialViajeService;
 
-        public ViajeController(IViajeService viajeService)
+        public ViajeController(IViajeService viajeService, IHistorialViajeService historialViajeService)
         {
             _viajeService = viajeService;
+            _historialViajeService = historialViajeService;
         }
 
         [HttpPost]
@@ -42,6 +44,14 @@ namespace Web.Controllers
             var (userId, esAdmin) = ObtenerIdentidad();
             var viaje = _viajeService.GetById(id, userId, esAdmin);
             return Ok(viaje);
+        }
+
+        // Línea de tiempo del viaje (creación, invitaciones, gastos y pagos), del más viejo al más nuevo.
+        [HttpGet("{id:int}/historial")]
+        public IActionResult GetHistorial([FromRoute] int id)
+        {
+            var (usuarioId, esAdmin) = ObtenerIdentidad();
+            return Ok(_historialViajeService.ObtenerHistorial(id, usuarioId, esAdmin));
         }
 
         [HttpPut("{id:int}")]
