@@ -18,6 +18,7 @@ namespace Application.Services
         private readonly IViajeRepository _viajeRepository;
         private readonly IUsuarioRepository _usuarioRepository;
         private readonly IUnitOfWork _unitOfWork;
+        private readonly INotificacionRepository _notificacionRepository;
         private readonly string _frontendBaseUrl;
 
         public InvitacionService(
@@ -27,6 +28,7 @@ namespace Application.Services
             IViajeRepository viajeRepository,
             IUsuarioRepository usuarioRepository,
             IUnitOfWork unitOfWork,
+            INotificacionRepository notificacionRepository,
             string frontendBaseUrl) // URL del front para el link del email (config: Frontend:BaseUrl)
         {
             _invitacionRepository = invitacionRepository;
@@ -35,6 +37,7 @@ namespace Application.Services
             _viajeRepository = viajeRepository;
             _usuarioRepository = usuarioRepository;
             _unitOfWork = unitOfWork;
+            _notificacionRepository = notificacionRepository;
             _frontendBaseUrl = frontendBaseUrl.TrimEnd('/');
         }
 
@@ -149,6 +152,14 @@ namespace Application.Services
                 _invitacionRepository.Update(invitacion);
             });
 
+            // Al resto del grupo: hay alguien nuevo con quien dividir los gastos.
+            var nuevo = ObtenerUsuario(usuarioId);
+            foreach (var participante in _participanteRepository.GetByViajeId(viaje.Id))
+            {
+                if (participante.UsuarioId == usuarioId) continue;
+                Notificar(participante.UsuarioId, $"{nuevo.Nombre} se sumó al viaje {viaje.Nombre}.", viaje.Id);
+            }
+
             return InvitacionDto.Create(invitacion);
         }
 
@@ -159,6 +170,15 @@ namespace Application.Services
             invitacion.Estado = EstadoInvitacion.Rechazada;
             invitacion.FechaRespuesta = DateTime.UtcNow;
             _invitacionRepository.Update(invitacion);
+
+            // Sólo a quien invitó, y si sigue en el viaje (si no, el link no le abriría nada).
+            var viaje = _viajeRepository.GetById(invitacion.ViajeId);
+            if (viaje != null && _participanteRepository.GetByIds(invitacion.UsuarioInvitadorId, viaje.Id) != null)
+            {
+                var quienRechazo = ObtenerUsuario(usuarioId);
+                Notificar(invitacion.UsuarioInvitadorId,
+                    $"{quienRechazo.Nombre} rechazó tu invitación al viaje {viaje.Nombre}.", viaje.Id);
+            }
 
             return InvitacionDto.Create(invitacion);
         }
@@ -172,10 +192,25 @@ namespace Application.Services
                 throw new Domain.Exceptions.UnauthorizedAccessException(
                     "Solo quien invitó o el organizador del viaje puede cancelar la invitación.");
 
+            var estabaPendiente = invitacion.Estado == EstadoInvitacion.Pendiente
+                && invitacion.FechaExpiracion > DateTime.UtcNow;
+
             _invitacionRepository.Delete(id);
+
+            // Si el invitado tiene cuenta y todavía podía responder, se le avisa que ya no puede.
+            if (estabaPendiente)
+            {
+                var invitado = _usuarioRepository.GetUserByEmail(invitacion.EmailInvitado);
+                var viaje = _viajeRepository.GetById(invitacion.ViajeId);
+                if (invitado != null && viaje != null)
+                    Notificar(invitado.Id, $"Se canceló tu invitación al viaje {viaje.Nombre}.");
+            }
         }
 
         // ─── Helpers ──────────────────────────────────────────────────────────────
+
+        private void Notificar(int usuarioId, string mensaje, int? viajeId = null) =>
+            _notificacionRepository.Add(new Notificacion(usuarioId, mensaje, viajeId));
 
         // La invitación debe existir, estar pendiente y haber sido enviada al email del usuario.
         private Invitacion ObtenerInvitacionRespondible(string token, int usuarioId)

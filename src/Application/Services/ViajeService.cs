@@ -19,6 +19,7 @@ namespace Application.Services
         private readonly IPagoRepository _pagoRepository;
         private readonly IFileStorageService _fileStorageService;
         private readonly IUnitOfWork _unitOfWork;
+        private readonly INotificacionRepository _notificacionRepository;
 
         public ViajeService(
             IViajeRepository viajeRepository,
@@ -26,8 +27,10 @@ namespace Application.Services
             IGastoRepository gastoRepository,
             IPagoRepository pagoRepository,
             IFileStorageService fileStorageService,
-            IUnitOfWork unitOfWork)
+            IUnitOfWork unitOfWork,
+            INotificacionRepository notificacionRepository)
         {
+            _notificacionRepository = notificacionRepository;
             _viajeRepository = viajeRepository;
             _participanteViajeRepository = participanteViajeRepository;
             _gastoRepository = gastoRepository;
@@ -142,6 +145,9 @@ namespace Application.Services
 
             _viajeRepository.Update(viaje);
 
+            NotificarAlGrupo(viaje, usuarioAutenticadoId,
+                actor => $"{actor} editó la información del viaje {viaje.Nombre}.");
+
             return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
         }
 
@@ -174,6 +180,9 @@ namespace Application.Services
             viaje.Estado = "Finalizado";
             _viajeRepository.Update(viaje);
 
+            NotificarAlGrupo(viaje, usuarioAutenticadoId,
+                actor => $"{actor} finalizó el viaje {viaje.Nombre}. Todas las cuentas quedaron saldadas.");
+
             return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
         }
 
@@ -200,6 +209,9 @@ namespace Application.Services
             viaje.Estado = "Activo";
             _viajeRepository.Update(viaje);
 
+            NotificarAlGrupo(viaje, usuarioAutenticadoId,
+                actor => $"{actor} reabrió el viaje {viaje.Nombre}. Ya se pueden cargar gastos y pagos de nuevo.");
+
             return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
         }
 
@@ -223,7 +235,14 @@ namespace Application.Services
                         "Sólo el organizador del viaje puede eliminarlo.");
             }
 
+            // Los participantes se leen antes de borrar: después ya no existen.
+            var participantes = _participanteViajeRepository.GetByViajeId(id);
+
             _viajeRepository.Delete(id);
+
+            // Sin viaje asociado: ya no hay nada que abrir.
+            NotificarAlGrupo(participantes, usuarioAutenticadoId,
+                actor => $"{actor} eliminó el viaje {viaje.Nombre}.", viajeId: null);
 
             // Se borra después de confirmar el Delete: si el borrado del registro fallara,
             // no queremos habernos quedado sin la portada de un viaje que sigue existiendo.
@@ -298,6 +317,25 @@ namespace Application.Services
             }
 
             return ViajeDto.Create(viaje, ObtenerUrlPortada(viaje));
+        }
+
+        // Avisa a todos los participantes del viaje menos a quien hizo el cambio.
+        private void NotificarAlGrupo(Viaje viaje, int usuarioAutenticadoId, Func<string, string> mensaje) =>
+            NotificarAlGrupo(_participanteViajeRepository.GetByViajeId(viaje.Id), usuarioAutenticadoId, mensaje, viaje.Id);
+
+        private void NotificarAlGrupo(List<ParticipanteViaje> participantes, int usuarioAutenticadoId,
+            Func<string, string> mensaje, int? viajeId)
+        {
+            // Un Admin puede actuar sin ser parte del viaje: ahí no hay nombre que mostrar.
+            var actor = participantes.FirstOrDefault(p => p.UsuarioId == usuarioAutenticadoId)?.Usuario?.Nombre
+                ?? "Un administrador";
+            var texto = mensaje(actor);
+
+            foreach (var participante in participantes)
+            {
+                if (participante.UsuarioId == usuarioAutenticadoId) continue;
+                _notificacionRepository.Add(new Notificacion(participante.UsuarioId, texto, viajeId));
+            }
         }
 
         private string? ObtenerUrlPortada(Viaje viaje)

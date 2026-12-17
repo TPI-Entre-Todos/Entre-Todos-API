@@ -14,10 +14,17 @@ namespace Application.Services
     public class ParticipanteViajeService : IParticipanteViajeService
     {
         private readonly IParticipanteViajeRepository _repository;
+        private readonly IViajeRepository _viajeRepository;
+        private readonly INotificacionRepository _notificacionRepository;
 
-        public ParticipanteViajeService(IParticipanteViajeRepository repository)
+        public ParticipanteViajeService(
+            IParticipanteViajeRepository repository,
+            IViajeRepository viajeRepository,
+            INotificacionRepository notificacionRepository)
         {
             _repository = repository;
+            _viajeRepository = viajeRepository;
+            _notificacionRepository = notificacionRepository;
         }
 
         // 1. ALTA: Registrar o invitar participante al viaje
@@ -133,7 +140,44 @@ namespace Application.Services
                 throw new BadRequestException(
                     "No se puede quitar a este participante porque ya tiene gastos o pagos registrados en el viaje.");
 
+            // Se leen antes de borrar para tener los nombres.
+            var participantes = _repository.GetByViajeId(participante.ViajeId);
+            var viaje = _viajeRepository.GetById(participante.ViajeId);
+
             _repository.Delete(id);
+
+            if (viaje != null)
+                NotificarBaja(participante, participantes, viaje, usuarioAutenticadoId);
+        }
+
+        // Si salió por su cuenta, se avisa al resto del grupo. Si lo quitaron, se le avisa a él
+        // (sin viaje asociado, porque ya no lo puede abrir) y también al resto.
+        private void NotificarBaja(ParticipanteViaje baja, List<ParticipanteViaje> participantes, Viaje viaje, int usuarioAutenticadoId)
+        {
+            string NombreDe(int usuarioId, string porDefecto) =>
+                participantes.FirstOrDefault(p => p.UsuarioId == usuarioId)?.Usuario?.Nombre ?? porDefecto;
+
+            var nombreBaja = NombreDe(baja.UsuarioId, "Un participante");
+            var salioSolo = baja.UsuarioId == usuarioAutenticadoId;
+
+            string mensajeGrupo;
+            if (salioSolo)
+            {
+                mensajeGrupo = $"{nombreBaja} salió del viaje {viaje.Nombre}.";
+            }
+            else
+            {
+                var quien = NombreDe(usuarioAutenticadoId, "Un administrador");
+                _notificacionRepository.Add(new Notificacion(baja.UsuarioId,
+                    $"{quien} te quitó del viaje {viaje.Nombre}."));
+                mensajeGrupo = $"{quien} quitó a {nombreBaja} del viaje {viaje.Nombre}.";
+            }
+
+            foreach (var participante in participantes)
+            {
+                if (participante.Id == baja.Id || participante.UsuarioId == usuarioAutenticadoId) continue;
+                _notificacionRepository.Add(new Notificacion(participante.UsuarioId, mensajeGrupo, viaje.Id));
+            }
         }
 
         private const string MensajeUnicoOrganizador =

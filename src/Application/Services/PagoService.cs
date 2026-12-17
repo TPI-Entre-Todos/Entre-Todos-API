@@ -123,6 +123,7 @@ namespace Application.Services
 
             _pagoRepository.Add(pago);
             EnviarNotificacion(remitente, destinatario, pago);
+            NotificarSiQuedoSaldado(request.ViajeId);
 
             return PagoDto.Create(pago);
         }
@@ -160,6 +161,7 @@ namespace Application.Services
 
             _pagoRepository.Add(pago);
             EnviarNotificacion(remitente, destinatario, pago);
+            NotificarSiQuedoSaldado(request.ViajeId);
 
             return PagoDto.Create(pago);
         }
@@ -704,6 +706,7 @@ namespace Application.Services
             }
 
             NotificarLiquidacion(viaje, liquidacion, remitente, destinatario, pagos, participantes);
+            NotificarSiQuedoSaldado(viaje.Id);
 
             return new LiquidacionDto
             {
@@ -770,6 +773,26 @@ namespace Application.Services
                 _notificacionRepository.Add(new Notificacion(intermedio.UsuarioId,
                     $"Con el pago de {nombreRemitente} a {nombreDestinatario} ({monto}) en el viaje {viaje.Nombre} " +
                     "se saldaron deudas tuyas y deudas con vos por el mismo monto. Tu saldo no cambia.", viaje.Id));
+            }
+        }
+
+        // Si con este pago nadie quedó debiendo nada, se avisa a todo el grupo; a los
+        // organizadores, además, que ya pueden finalizar el viaje. Todo pago salda una deuda
+        // existente, así que llegar a cero acá siempre es el momento en que se saldó.
+        private void NotificarSiQuedoSaldado(int viajeId)
+        {
+            var participantes = _participanteRepository.GetByViajeId(viajeId);
+            if (participantes.Any(p => Math.Abs(p.SaldoTotal) >= 0.01m)) return;
+
+            var viaje = _viajeRepository.GetById(viajeId);
+            if (viaje == null) return;
+
+            foreach (var participante in participantes)
+            {
+                var mensaje = participante.EsOrganizador
+                    ? $"Todas las cuentas del viaje {viaje.Nombre} quedaron saldadas. Ya podés finalizarlo."
+                    : $"Todas las cuentas del viaje {viaje.Nombre} quedaron saldadas.";
+                _notificacionRepository.Add(new Notificacion(participante.UsuarioId, mensaje, viaje.Id));
             }
         }
 

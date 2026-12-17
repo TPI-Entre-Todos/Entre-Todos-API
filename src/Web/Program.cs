@@ -50,6 +50,7 @@ builder.Services.AddScoped<IInvitacionService>(sp => new InvitacionService(
     sp.GetRequiredService<IViajeRepository>(),
     sp.GetRequiredService<IUsuarioRepository>(),
     sp.GetRequiredService<IUnitOfWork>(),
+    sp.GetRequiredService<INotificacionRepository>(),
     builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:5173"));
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IParticipanteViajeRepository, ParticipanteViajeRepository>();
