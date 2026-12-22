@@ -496,17 +496,22 @@ namespace Application.Services
         // ─── Autorización ─────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Valida que el ParticipanteId existe.
-        /// Si no es admin, valida que pertenece al usuario autenticado.
+        /// Valida que exista el participante que pagó y que el usuario pueda cargar gastos a su
+        /// nombre: los propios cualquiera; los de otro, sólo un organizador de ese viaje o un Admin.
         /// </summary>
         private ParticipanteViaje ValidarYObtenerParticipante(int participanteId, int userId, bool esAdmin)
         {
             var participante = _participanteViajeRepository.GetById(participanteId)
                 ?? throw new BadRequestException("El participante no existe.");
 
-            if (!esAdmin && participante.UsuarioId != userId)
+            if (esAdmin || participante.UsuarioId == userId)
+                return participante;
+
+            // Se busca en el viaje de quien pagó: ser organizador de otro viaje no alcanza.
+            var solicitante = _participanteViajeRepository.GetByIds(userId, participante.ViajeId);
+            if (solicitante?.EsOrganizador != true)
                 throw new Domain.Exceptions.UnauthorizedAccessException(
-                    "No puedes crear un gasto en nombre de otro usuario.");
+                    "Sólo el organizador del viaje puede cargar gastos pagados por otra persona.");
 
             return participante;
         }
