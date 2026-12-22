@@ -14,7 +14,6 @@ namespace Application.Services
         private readonly IParticipanteViajeRepository _participanteViajeRepository;
         private readonly INotificacionRepository _notificacionRepository;
         private readonly IViajeRepository _viajeRepository;
-        private readonly IUsuarioRepository _usuarioRepository;
         private readonly IFileStorageService _fileStorage;
         private readonly IUnitOfWork _unitOfWork;
 
@@ -22,7 +21,7 @@ namespace Application.Services
         private const long TamanioMaximoComprobanteBytes = 5 * 1024 * 1024; // 5 MB
         private static readonly TimeSpan VigenciaUrlComprobante = TimeSpan.FromMinutes(15);
 
-        public GastoService(IGastoRepository gastoRepository, IParticipanteViajeRepository participanteViajeRepository, INotificacionRepository notificacionRepository, IViajeRepository viajeRepository, IUsuarioRepository usuarioRepository, IFileStorageService fileStorage, IUnitOfWork unitOfWork)
+        public GastoService(IGastoRepository gastoRepository, IParticipanteViajeRepository participanteViajeRepository, INotificacionRepository notificacionRepository, IViajeRepository viajeRepository, IFileStorageService fileStorage, IUnitOfWork unitOfWork)
         {
             _fileStorage = fileStorage;
             _unitOfWork = unitOfWork;
@@ -30,7 +29,6 @@ namespace Application.Services
             _participanteViajeRepository = participanteViajeRepository;
             _notificacionRepository = notificacionRepository;
             _viajeRepository = viajeRepository;
-            _usuarioRepository = usuarioRepository;
         }
 
         // ─── Creación ─────────────────────────────────────────────────────────────
@@ -50,7 +48,7 @@ namespace Application.Services
             ValidarCuentasActivas(dto.ParticipantesIds, dto.ParticipanteId, participantesViaje, null);
 
             var montosCalculados = CalcularIgualitario(dto.Monto, dto.ParticipantesIds);
-            return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirGasto(userId, viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Igualitario, montosCalculados);
         }
 
@@ -72,7 +70,7 @@ namespace Application.Services
             ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, null);
 
             var montosCalculados = CalcularPorPorcentaje(dto.Monto, dto.Participantes);
-            return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirGasto(userId, viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.PorPorcentaje, montosCalculados);
         }
 
@@ -94,7 +92,7 @@ namespace Application.Services
             ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, null);
 
             var montosCalculados = dto.Participantes.ToDictionary(p => p.ParticipanteId, p => p.Monto);
-            return PersistirGasto(viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirGasto(userId, viajeId, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Personalizado, montosCalculados);
         }
 
@@ -195,7 +193,7 @@ namespace Application.Services
             ValidarCuentasActivas(dto.ParticipantesIds, dto.ParticipanteId, participantesViaje, gastoExistente);
 
             var montosCalculados = CalcularIgualitario(dto.Monto, dto.ParticipantesIds);
-            return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirActualizacion(userId, gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Igualitario, montosCalculados);
         }
 
@@ -220,7 +218,7 @@ namespace Application.Services
             ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, gastoExistente);
 
             var montosCalculados = CalcularPorPorcentaje(dto.Monto, dto.Participantes);
-            return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirActualizacion(userId, gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.PorPorcentaje, montosCalculados);
         }
 
@@ -245,7 +243,7 @@ namespace Application.Services
             ValidarCuentasActivas(participanteIds, dto.ParticipanteId, participantesViaje, gastoExistente);
 
             var montosCalculados = dto.Participantes.ToDictionary(p => p.ParticipanteId, p => p.Monto);
-            return PersistirActualizacion(gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
+            return PersistirActualizacion(userId, gastoExistente, dto.ParticipanteId, dto.Descripcion, dto.Monto,
                 dto.Fecha, dto.Categoria, TipoDivision.Personalizado, montosCalculados);
         }
 
@@ -349,16 +347,16 @@ namespace Application.Services
 
         // El gasto, sus detalles, los saldos y las notificaciones se guardan juntos o no se guarda nada.
         private GastoDto PersistirActualizacion(
-            Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
+            int userId, Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosNuevos)
         {
             return _unitOfWork.EjecutarEnTransaccion(() => PersistirActualizacionSinTransaccion(
-                gastoExistente, nuevoPagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosNuevos));
+                userId, gastoExistente, nuevoPagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosNuevos));
         }
 
         private GastoDto PersistirActualizacionSinTransaccion(
-            Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
+            int userId, Gasto gastoExistente, int nuevoPagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosNuevos)
         {
@@ -383,7 +381,7 @@ namespace Application.Services
                 if (fecha.HasValue) gastoExistente.Fecha = fecha.Value;
 
                 var gastoEditado = _gastoRepository.UpdateWithDetalles(gastoExistente, new Dictionary<int, decimal>());
-                CrearNotificacionesActualizacionGasto(gastoEditado);
+                NotificarGasto(gastoEditado, userId, "editó");
                 return GastoDto.Create(gastoEditado, ObtenerUrlComprobante(gastoEditado));
             }
 
@@ -444,7 +442,7 @@ namespace Application.Services
 
             var gastoActualizado = _gastoRepository.UpdateWithDetalles(gastoExistente, saldoReversal);
 
-            CrearNotificacionesActualizacionGasto(gastoActualizado);
+            NotificarGasto(gastoActualizado, userId, "editó");
 
             return GastoDto.Create(gastoActualizado, ObtenerUrlComprobante(gastoActualizado));
         }
@@ -457,16 +455,16 @@ namespace Application.Services
 
         // El gasto, sus detalles, los saldos y las notificaciones se guardan juntos o no se guarda nada.
         private GastoDto PersistirGasto(
-            int viajeId, int pagadorId, string descripcion, decimal monto,
+            int userId, int viajeId, int pagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosCalculados)
         {
             return _unitOfWork.EjecutarEnTransaccion(() => PersistirGastoSinTransaccion(
-                viajeId, pagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosCalculados));
+                userId, viajeId, pagadorId, descripcion, monto, fecha, categoria, tipoDivision, montosCalculados));
         }
 
         private GastoDto PersistirGastoSinTransaccion(
-            int viajeId, int pagadorId, string descripcion, decimal monto,
+            int userId, int viajeId, int pagadorId, string descripcion, decimal monto,
             DateTime? fecha, string? categoria,
             TipoDivision tipoDivision, Dictionary<int, decimal> montosCalculados)
         {
@@ -488,7 +486,7 @@ namespace Application.Services
             var saldoChanges = CalcularCambiosSaldo(pagadorId, monto, montosCalculados);
             var gastoCreado = _gastoRepository.AddWithDetalles(gasto, saldoChanges);
 
-            CrearNotificacionesGasto(gastoCreado);
+            NotificarGasto(gastoCreado, userId, "cargó");
 
             return GastoDto.Create(gastoCreado, ObtenerUrlComprobante(gastoCreado));
         }
@@ -496,17 +494,22 @@ namespace Application.Services
         // ─── Autorización ─────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Valida que el ParticipanteId existe.
-        /// Si no es admin, valida que pertenece al usuario autenticado.
+        /// Valida que exista el participante que pagó y que el usuario pueda cargar gastos a su
+        /// nombre: los propios cualquiera; los de otro, sólo un organizador de ese viaje o un Admin.
         /// </summary>
         private ParticipanteViaje ValidarYObtenerParticipante(int participanteId, int userId, bool esAdmin)
         {
             var participante = _participanteViajeRepository.GetById(participanteId)
                 ?? throw new BadRequestException("El participante no existe.");
 
-            if (!esAdmin && participante.UsuarioId != userId)
+            if (esAdmin || participante.UsuarioId == userId)
+                return participante;
+
+            // Se busca en el viaje de quien pagó: ser organizador de otro viaje no alcanza.
+            var solicitante = _participanteViajeRepository.GetByIds(userId, participante.ViajeId);
+            if (solicitante?.EsOrganizador != true)
                 throw new Domain.Exceptions.UnauthorizedAccessException(
-                    "No puedes crear un gasto en nombre de otro usuario.");
+                    "Sólo el organizador del viaje puede cargar gastos pagados por otra persona.");
 
             return participante;
         }
@@ -626,46 +629,31 @@ namespace Application.Services
             if (ids.Count != ids.Distinct().Count())
                 throw new BadRequestException("No se puede incluir al mismo participante más de una vez.");
         }
-        private void CrearNotificacionesGasto(Gasto gasto)
+
+        // Avisa a todos menos a quien hizo el cambio, que puede no ser quien pagó: un organizador
+        // o un Admin también cargan gastos ajenos. En ese caso el mensaje aclara quién pagó.
+        private void NotificarGasto(Gasto gasto, int userId, string accion)
         {
             var viaje = _viajeRepository.GetById(gasto.ViajeId);
-            var pagadorParticipante = _participanteViajeRepository.GetById(gasto.ParticipanteId);
-            if (pagadorParticipante == null || viaje == null) return;
+            if (viaje == null) return;
 
-            var pagador = _usuarioRepository.GetById(pagadorParticipante.UsuarioId);
-            if (pagador == null) return;
+            var participantes = _participanteViajeRepository.GetByViajeId(gasto.ViajeId);
+            var pagador = participantes.FirstOrDefault(p => p.Id == gasto.ParticipanteId);
 
-            var participantesViaje = _participanteViajeRepository.GetByViajeId(gasto.ViajeId);
+            // Un Admin puede cargar gastos sin ser parte del viaje: ahí no hay nombre que mostrar.
+            var autor = participantes.FirstOrDefault(p => p.UsuarioId == userId)?.Usuario?.Nombre
+                ?? "Un administrador";
 
-            var mensaje = $"Usuario {pagador.Nombre} añadió un nuevo gasto en el viaje {viaje.Nombre}";
-            foreach (var participante in participantesViaje)
+            foreach (var participante in participantes)
             {
-                if (participante.UsuarioId != pagador.Id)
-                {
-                    var notificacion = new Notificacion(participante.UsuarioId, mensaje, viaje.Id);
-                    _notificacionRepository.Add(notificacion);
-                }
-            }
-        }
+                if (participante.UsuarioId == userId) continue;
 
-        private void CrearNotificacionesActualizacionGasto(Gasto gasto)
-        {
-            var viaje = _viajeRepository.GetById(gasto.ViajeId);
-            var pagadorParticipante = _participanteViajeRepository.GetById(gasto.ParticipanteId);
-            if (pagadorParticipante == null || viaje == null) return;
+                var quienPago = pagador == null || pagador.UsuarioId == userId ? ""
+                    : participante.Id == pagador.Id ? " que pagaste vos"
+                    : $" que pagó {pagador.Usuario?.Nombre ?? "otro participante"}";
 
-            var pagador = _usuarioRepository.GetById(pagadorParticipante.UsuarioId);
-            if (pagador == null) return;
-            var participantesViaje = _participanteViajeRepository.GetByViajeId(gasto.ViajeId);
-
-            var mensaje = $"Usuario {pagador.Nombre} actualizó un gasto en el viaje {viaje.Nombre}";
-            foreach (var participante in participantesViaje)
-            {
-                if (participante.UsuarioId != pagador.Id)
-                {
-                    var notificacion = new Notificacion(participante.UsuarioId, mensaje, viaje.Id);
-                    _notificacionRepository.Add(notificacion);
-                }
+                _notificacionRepository.Add(new Notificacion(participante.UsuarioId,
+                    $"{autor} {accion} un gasto{quienPago} en el viaje {viaje.Nombre}.", viaje.Id));
             }
         }
     }
